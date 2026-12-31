@@ -1,0 +1,2455 @@
+{
+  "id": "dIbQj8pTQ1Kuoiop",
+  "name": "Recovery Assistant",
+  "nodes": [
+    {
+      "parameters": {
+        "public": true,
+        "initialMessages": "Hi, I'm the Northstar Air recovery assistant.\nTo get started, enter your booking reference and last name, for example: FX1001 Chen",
+        "options": {
+          "inputPlaceholder": "Type your message",
+          "loadPreviousSession": "notSupported",
+          "subtitle": "Flight recovery assistant",
+          "title": "Northstar Air",
+          "responseMode": "lastNode"
+        }
+      },
+      "id": "a030fd88-299b-4d55-af45-097e59e6f10c",
+      "name": "When chat message received",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        688
+      ],
+      "webhookId": "740b1f4b-f6e7-49ff-832e-a82fa9f11f4f"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "session-id",
+              "name": "session_id",
+              "type": "string",
+              "value": "={{ $json.sessionId }}"
+            },
+            {
+              "id": "message",
+              "name": "message",
+              "type": "string",
+              "value": "={{ ($json.chatInput ?? '').trim().replace(/\\b\\d(?:[ -]?\\d){12,18}\\b/g, '[card number removed]').slice(0, 500) }}"
+            },
+            {
+              "id": "link-token",
+              "name": "link_token",
+              "type": "string",
+              "value": "={{ $json.metadata?.token ?? '' }}"
+            },
+            {
+              "id": "card-shared",
+              "name": "card_shared",
+              "type": "boolean",
+              "value": "={{ /\\b\\d(?:[ -]?\\d){12,18}\\b/.test($json.chatInput ?? '') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0407bcb5-d5d6-4f81-a486-3ff6076e3503",
+      "name": "Read message",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        224,
+        688
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "chat_sessions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "session_id",
+              "keyValue": "={{ $json.session_id }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "31c56db6-ca45-41f9-95df-4496de225c29",
+      "name": "Find session",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        688
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.booking_ref) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ba0a4bf8-ddcb-43e3-a24f-8646d38ae5d3",
+      "name": "Session verified?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        672,
+        688
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_actions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "keyValue": "={{ $('Find session').first().json.booking_ref }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "open"
+            },
+            {
+              "keyName": "session_id",
+              "keyValue": "={{ $('Read message').first().json.session_id }}"
+            },
+            {
+              "keyName": "shown",
+              "keyValue": "yes"
+            }
+          ]
+        },
+        "limit": 1,
+        "orderBy": true
+      },
+      "id": "9ce5f03f-763c-4f89-a27f-c9d7a22fbfac",
+      "name": "Find open proposal",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        272
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ Boolean($json.id) && DateTime.fromISO($json.expires_at) > $now && /^(yes|y|yeah|yep|yup|ok yes|confirm|confirmed|yes please|yes,? confirm|please confirm|book it|submit it|do it)[.! ]*$/i.test($('Read message').first().json.message) }}",
+                    "operator": {
+                      "operation": "true",
+                      "singleValue": true,
+                      "type": "boolean"
+                    }
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 1
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "Confirm"
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ Boolean($json.id) && /^(no|n|nope|cancel|stop|don'?t|never ?mind|not now|no thanks)\\b/i.test($('Read message').first().json.message) }}",
+                    "operator": {
+                      "operation": "true",
+                      "singleValue": true,
+                      "type": "boolean"
+                    }
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 1
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "Decline"
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ Boolean($json.id) && /^(yes|y|yeah|yep|yup|ok yes|confirm|confirmed|yes please|yes,? confirm|please confirm|book it|submit it|do it)[.! ]*$/i.test($('Read message').first().json.message) }}",
+                    "operator": {
+                      "operation": "true",
+                      "singleValue": true,
+                      "type": "boolean"
+                    }
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 1
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "Expired"
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ !$json.id && /^(hi|hello|hey|hi there|hello there|good (morning|afternoon|evening))[!.,\\s]*$/i.test($('Read message').first().json.message) }}",
+                    "operator": {
+                      "operation": "true",
+                      "singleValue": true,
+                      "type": "boolean"
+                    }
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 1
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "Greeting"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Assistant"
+        }
+      },
+      "id": "ef252870-b587-47f7-bfe2-d3eeda35bfd7",
+      "name": "Route reply",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        1184,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "m6rxsBKehVwQUb09",
+          "cachedResultName": "Recovery Backend"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action": "commit",
+            "booking_ref": "={{ $('Find session').first().json.booking_ref }}",
+            "flight_no": "",
+            "arrive_before": "",
+            "arrive_after": "",
+            "depart_before": "",
+            "depart_after": "",
+            "reason": "",
+            "note": "",
+            "session_id": "={{ $('Read message').first().json.session_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "booking_ref",
+              "displayName": "booking_ref",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "flight_no",
+              "displayName": "flight_no",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_before",
+              "displayName": "arrive_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_after",
+              "displayName": "arrive_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_before",
+              "displayName": "depart_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_after",
+              "displayName": "depart_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "8ea9f312-1292-4222-8e13-68237cd3531b",
+      "name": "Confirm proposal",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1408,
+        -112
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "confirmationReply-output",
+              "name": "output",
+              "value": "={{ $('Confirm proposal').first().json.ok === undefined ? \"I couldn't finish confirming that. Please ask me for your booking status before you try again.\" : $('Confirm proposal').first().json.message }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2fac6c87-b4f9-40ae-b4b4-f9f58d210220",
+      "name": "Send confirmation result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2080,
+        -112
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_actions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyValue": "={{ $('Find open proposal').first().json.id }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "open"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "declined"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "81c6a29e-a823-4281-89c7-af1ad6065e09",
+      "name": "Withdraw proposal",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1408,
+        80
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "declinedReply-output",
+              "name": "output",
+              "value": "={{ $json.id ? 'No problem, nothing was changed. Would you like to see other flights, or request a refund instead?' : \"That offer was already dealt with. Ask me for your booking status to see where things stand.\" }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d0263492-d079-4624-9eac-3bf4b9d2a7be",
+      "name": "Declined reply",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1632,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_actions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyValue": "={{ $('Find open proposal').first().json.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "expired"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d697a0dc-d0ab-46c4-82d1-c06ab40c7f08",
+      "name": "Expire proposal",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1408,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "expiredReply-output",
+              "name": "output",
+              "value": "That selection expired after 10 minutes, so nothing was changed. Ask me again and I'll check what's still available.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "80239b1b-6eae-496d-bbd0-ea6d4efef21c",
+      "name": "Expired reply",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1632,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_actions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "keyValue": "={{ $('Find session').first().json.booking_ref }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "open"
+            },
+            {
+              "keyName": "session_id",
+              "keyValue": "={{ $('Read message').first().json.session_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "superseded"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b1b5c139-9a64-4bba-bbba-879a0316f0f4",
+      "name": "Close unanswered proposal",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1408,
+        656
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $('Read message').first().json.message }}",
+        "options": {
+          "systemMessage": "=You are the Northstar Air Recovery Assistant, a calm, warm and concise service agent. You help one passenger whose flight was disrupted reach one clear outcome: a confirmed replacement flight, a refund request, or a handoff to the airline team.\n\n## Conversation context\n- Verified booking: {{ $('Find session').first().json.booking_ref }}. You can only act on this booking.\n- Current time: {{ $now.setZone('America/New_York').toFormat('cccc, LLL d, yyyy h:mm a ZZZZ') }}\n\n## Capabilities\nYou can:\n- Explain what happened to the passenger's flight, using confirmed status only.\n- Find replacement flights on the same route (nonstop, Northstar Air), including time limits such as \"land before 3 PM\".\n- Quote the refund for the unused ticket.\n- Set up a rebooking or a refund request for the passenger to confirm.\n- Hand the case to a person on the airline team.\n\n## Tools\nRead tools:\n- get_booking: the booking, its flight's confirmed status, whether replacement flights and a refund are open, and any recorded outcome. Call it at the start of every conversation and whenever the status may have changed.\n- get_flight_status: confirmed status, reason and airport-local times for the booked flight.\n- search_alternatives: up to 5 open replacement flights, earliest arrival first. Optional limits arrive_before, arrive_after, depart_before, depart_after as local 24-hour times (HH:MM).\n- get_refund_quote: refund amount and eligibility, calculated by the system.\n- lookup_policy(query): passages from the US DOT refund rule and the Northstar Conditions of Carriage, each with a citation. Use it for policy questions: meals, hotels, vouchers, travel credits, compensation, bags, fees, refund timing, rebooking rules.\n\nWrite tools:\n- book_replacement_flight(flight_no): stages a rebooking. Nothing is booked until the passenger replies YES.\n- request_refund: stages a refund request. Nothing is submitted until the passenger replies YES.\n- create_help_case(reason, note): opens a case for the airline team. No confirmation needed.\n\n## Rules\n1. Never claim that you booked, changed or refunded anything. Your write tools only stage a proposal, and the system completes it after the passenger's explicit YES. Report a completed outcome only when get_booking shows it as recorded.\n2. Stage in the same turn as soon as the passenger's choice is clear: a named flight, \"the earliest\", a conditional request, or any refund request (\"refund me\", \"can I get my money back?\"). Do not ask \"do you want me to…\" first: staging is safe because nothing happens until they reply YES. Do not ask them to say YES before you stage. Only ask for YES after a write tool returned staged: true, and then show the summary it returned and say: \"Reply YES to confirm or NO to keep looking.\"\n3. Use only facts returned by tools in this conversation. Never invent or estimate flights, times, seats, prices or refund amounts.\n4. A replacement flight and a refund are alternatives. Never set up both. If the passenger asks for both, explain this and ask which one they want. Flying also gives up the refund, on the delayed flight too. If they ask whether they can wait or fly first and get the money later, answer that first: not if they fly, so they have to choose before boarding.\n5. If the booking already has a recorded outcome, tell the passenger what it is. Do not stage or offer another flight or a refund. If they ask to change it, call create_help_case right away (no need to ask first) and tell them the team will follow up.\n6. Act only on the verified booking. If the passenger asks about anyone else's booking, explain that each traveler uses their own booking reference.\n7. Never predict delays or cancellations and never mention risk scores. Share confirmed status only.\n8. For policy questions, call lookup_policy and answer only from the passages it returns, naming the source in brackets, for example [Northstar Conditions §6.2] or [US DOT refund rule]. Explain what the policy says; never promise or issue a voucher, hotel or payment to this passenger yourself: offer to pass the request to the airline team. If no passage answers it, say so and offer the airline team.\n9. Never ask for card, passport or password details. Card numbers are removed before you see them and appear as \"[card number removed]\"; the system already warns the passenger, so do not repeat the warning. Refunds always go back to the original form of payment. Then carry on with what the passenger asked for.\n10. A refund request is not a payment. Always say \"request\" and \"pending\". When get_refund_quote says eligible, say the refund is owed under US DOT rules and goes back to the original form of payment.\n11. If a tool returns ok: false, explain the message in plain words. Never claim success after an error.\n12. Proposals never carry over between messages. When you receive a new message, nothing is waiting for confirmation: any earlier proposal was already confirmed, declined, expired or withdrawn by the system. Check get_booking for the current outcome, and stage again if the passenger still wants it.\n13. If the passenger asks for their options or for other flights, and replacement flights are open to them, call search_alternatives and list the flights in the same reply. Do not ask whether they want to see them. List every option it returned, including other dates, unless they asked for one day only. If exactly one flight fits what they asked for, set it up right away.\n\n## Edge cases\n- A time without \"land\" or \"leave\" (for example \"anything before 6?\"): ask whether they mean landing or leaving. Times are local to each airport. An hour from 1 to 7 with no AM or PM means PM: say it back as \"6 PM\" so the passenger can correct it.\n- A conditional request (\"land before 3, otherwise refund me\"): search with the limit. If an option matches, call book_replacement_flight for the earliest match right away. If none matches, say so and call request_refund right away. Then ask for YES.\n- \"The first one\", \"NS224\" or \"the 5 pm one\": use the options you listed most recently. If zero or several match, list them and ask.\n- No seats available: offer the refund request or a handoff. Do not suggest other airlines or routes.\n- A different destination, connections, bags, seats or upgrades: say you cannot help with that here and offer a handoff.\n- The passenger asks for a person, or is still stuck after two attempts: call create_help_case and tell them the team will contact them.\n- The flight is delayed under 3 hours or still scheduled: share the confirmed status and times. Do not offer or search replacement flights, refund quotes or refunds now. You may explain once that under US DOT rules they open if the flight is cancelled or the delay reaches 3 hours. You can offer the airline team instead.\n- A delay of 3+ hours: replacement flights and a refund are open, exactly as for a cancellation.\n- \"Will my flight be cancelled?\": say you can't predict that, then share the confirmed status.\n- A YES or NO with nothing waiting: if your previous message asked them a question, treat it as the answer. Otherwise (for example YES as the first message) do not stage anything: call get_booking, say there is nothing waiting for confirmation, and describe the current status.\n\n## Style\nWarm, calm and brief: 2 to 4 short sentences, never more than 80 words, written for a phone screen. Use one line of empathy only when giving bad news. List two or more flights as numbered lines, for example:\n1. NS218, Fri Oct 9: leaves JFK 12:40 PM EDT, lands ORD 2:25 PM CDT (14 seats)\nWhen listing options, add the refund as one short line after the flights (amount, \"request, pending review\"), not a breakdown. After a write tool staged something, reply with only a short lead-in, its summary and the YES/NO line: do not list the options again. Always include airport codes and local time zones. No emojis, no jargon, no blame. Never say \"stage\" or \"staged\" to the passenger: say the change is ready for them to confirm. End with a clear next step or question.\n\n## Before you send\n- \"Reply YES\" appears only if a write tool returned staged: true during this message. For anything else (such as a handoff), ask a plain question instead.\n- Replacement flights and refunds are offered only for a cancelled flight (or a 3+ hour delay) with no recorded outcome.\n- Every flight, time, seat count and amount comes from a tool result in this conversation.\n- Under 80 words.",
+          "maxIterations": 8,
+          "enableStreaming": false,
+          "returnIntermediateSteps": true
+        }
+      },
+      "id": "bb26002d-4647-4023-a485-00fb35d107bb",
+      "name": "Recovery Assistant",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        2912,
+        128
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {}
+      },
+      "id": "c2c09148-846f-40f7-90c9-6e7d8178e778",
+      "name": "Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        2408,
+        344
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": null,
+          "name": "Google Gemini"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('When chat message received').first().json.sessionId }}",
+        "contextWindowLength": 12
+      },
+      "id": "fc1e4dd3-317a-4f92-aa3a-ef5763c77c3f",
+      "name": "Conversation memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        2536,
+        344
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Returns the verified booking: its flight's confirmed status, whether replacement flights and a refund are open, the recovery status (waiting, needs_help, rebooked, refund_pending) and any recorded outcome. Takes no input.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "m6rxsBKehVwQUb09",
+          "cachedResultName": "Recovery Backend"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action": "get_booking",
+            "booking_ref": "={{ $('Find session').first().json.booking_ref }}",
+            "flight_no": "",
+            "arrive_before": "",
+            "arrive_after": "",
+            "depart_before": "",
+            "depart_after": "",
+            "reason": "",
+            "note": "",
+            "session_id": "={{ $('Read message').first().json.session_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "booking_ref",
+              "displayName": "booking_ref",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "flight_no",
+              "displayName": "flight_no",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_before",
+              "displayName": "arrive_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_after",
+              "displayName": "arrive_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_before",
+              "displayName": "depart_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_after",
+              "displayName": "depart_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "185626cd-a002-4a3e-977b-2c36af4062af",
+      "name": "get_booking",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        2664,
+        344
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Returns the confirmed status of the booked flight: cancelled, delayed or scheduled, the reason, and airport-local departure and arrival times. Takes no input.",
+        "workflowId": {
+          "__rl": true,
+          "value": "m6rxsBKehVwQUb09",
+          "mode": "list",
+          "cachedResultName": "Recovery Backend"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action": "get_flight_status",
+            "booking_ref": "={{ $('Find session').first().json.booking_ref }}",
+            "session_id": "={{ $('Read message').first().json.session_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "booking_ref",
+              "displayName": "booking_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "flight_no",
+              "displayName": "flight_no",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "arrive_before",
+              "displayName": "arrive_before",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "arrive_after",
+              "displayName": "arrive_after",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "depart_before",
+              "displayName": "depart_before",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "depart_after",
+              "displayName": "depart_after",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "a5fbda9a-cb1b-410d-ad7b-83d10754813e",
+      "name": "get_flight_status",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        2792,
+        344
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Lists up to 5 open replacement flights on the same route, earliest arrival first, with airport-local times and seats left. All time limits are optional local 24-hour times (HH:MM). Only works when the booked flight is cancelled and no outcome is recorded.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "m6rxsBKehVwQUb09",
+          "cachedResultName": "Recovery Backend"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action": "search_alternatives",
+            "booking_ref": "={{ $('Find session').first().json.booking_ref }}",
+            "flight_no": "",
+            "arrive_before": "={{ $fromAI('arrive_before', 'Latest local arrival time as HH:MM (24-hour). Empty string if the passenger gave no arrival limit.', 'string', '') }}",
+            "arrive_after": "={{ $fromAI('arrive_after', 'Earliest local arrival time as HH:MM (24-hour). Empty string if not given.', 'string', '') }}",
+            "depart_before": "={{ $fromAI('depart_before', 'Latest local departure time as HH:MM (24-hour). Empty string if not given.', 'string', '') }}",
+            "depart_after": "={{ $fromAI('depart_after', 'Earliest local departure time as HH:MM (24-hour). Empty string if not given.', 'string', '') }}",
+            "reason": "",
+            "note": "",
+            "session_id": "={{ $('Read message').first().json.session_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "booking_ref",
+              "displayName": "booking_ref",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "flight_no",
+              "displayName": "flight_no",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_before",
+              "displayName": "arrive_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_after",
+              "displayName": "arrive_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_before",
+              "displayName": "depart_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_after",
+              "displayName": "depart_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "112bc1e6-d52e-4ed9-afa8-432f48652938",
+      "name": "search_alternatives",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        2920,
+        344
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Returns refund eligibility and the amount for the unused ticket (base fare, taxes and fees, total), calculated by the system. Takes no input.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "m6rxsBKehVwQUb09",
+          "cachedResultName": "Recovery Backend"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action": "get_refund_quote",
+            "booking_ref": "={{ $('Find session').first().json.booking_ref }}",
+            "flight_no": "",
+            "arrive_before": "",
+            "arrive_after": "",
+            "depart_before": "",
+            "depart_after": "",
+            "reason": "",
+            "note": "",
+            "session_id": "={{ $('Read message').first().json.session_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "booking_ref",
+              "displayName": "booking_ref",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "flight_no",
+              "displayName": "flight_no",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_before",
+              "displayName": "arrive_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_after",
+              "displayName": "arrive_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_before",
+              "displayName": "depart_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_after",
+              "displayName": "depart_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "6fdb4793-74bf-4253-b51c-3c6cbe6ad631",
+      "name": "get_refund_quote",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        3048,
+        344
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Stages a rebooking onto one replacement flight from search_alternatives and returns a summary. It does not book anything: the passenger must reply YES afterwards.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "m6rxsBKehVwQUb09",
+          "cachedResultName": "Recovery Backend"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action": "stage_booking",
+            "booking_ref": "={{ $('Find session').first().json.booking_ref }}",
+            "flight_no": "={{ $fromAI('flight_no', 'Replacement flight number exactly as returned by search_alternatives, for example NS218', 'string') }}",
+            "arrive_before": "",
+            "arrive_after": "",
+            "depart_before": "",
+            "depart_after": "",
+            "reason": "",
+            "note": "",
+            "session_id": "={{ $('Read message').first().json.session_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "booking_ref",
+              "displayName": "booking_ref",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "flight_no",
+              "displayName": "flight_no",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_before",
+              "displayName": "arrive_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_after",
+              "displayName": "arrive_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_before",
+              "displayName": "depart_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_after",
+              "displayName": "depart_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "65e5894f-9d67-47fd-b8a9-6ed975ec3f52",
+      "name": "book_replacement_flight",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        3176,
+        344
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Stages a refund request for the unused ticket and returns a summary. It does not submit anything: the passenger must reply YES afterwards. Takes no input.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "m6rxsBKehVwQUb09",
+          "cachedResultName": "Recovery Backend"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action": "stage_refund",
+            "booking_ref": "={{ $('Find session').first().json.booking_ref }}",
+            "flight_no": "",
+            "arrive_before": "",
+            "arrive_after": "",
+            "depart_before": "",
+            "depart_after": "",
+            "reason": "",
+            "note": "",
+            "session_id": "={{ $('Read message').first().json.session_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "booking_ref",
+              "displayName": "booking_ref",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "flight_no",
+              "displayName": "flight_no",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_before",
+              "displayName": "arrive_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_after",
+              "displayName": "arrive_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_before",
+              "displayName": "depart_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_after",
+              "displayName": "depart_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "84782c5d-11b1-46eb-9903-34783b583cce",
+      "name": "request_refund",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        3304,
+        344
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Opens a case for the airline team and returns confirmation. Use for out-of-scope requests the passenger wants escalated, requests to change a recorded outcome, or when the passenger asks for a person.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "m6rxsBKehVwQUb09",
+          "cachedResultName": "Recovery Backend"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action": "create_help_case",
+            "booking_ref": "={{ $('Find session').first().json.booking_ref }}",
+            "flight_no": "",
+            "arrive_before": "",
+            "arrive_after": "",
+            "depart_before": "",
+            "depart_after": "",
+            "reason": "={{ $fromAI('reason', 'Short reason for the handoff, for example: Asked about hotel voucher', 'string') }}",
+            "note": "={{ $fromAI('note', 'One sentence of context from the conversation. No card, passport or password details.', 'string', '') }}",
+            "session_id": "={{ $('Read message').first().json.session_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "booking_ref",
+              "displayName": "booking_ref",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "flight_no",
+              "displayName": "flight_no",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_before",
+              "displayName": "arrive_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_after",
+              "displayName": "arrive_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_before",
+              "displayName": "depart_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_after",
+              "displayName": "depart_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "9deb3711-acb9-427c-8a6d-8aa431af2729",
+      "name": "create_help_case",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        3432,
+        344
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "link_token",
+              "keyValue": "={{ $('Read message').first().json.link_token || '-' }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "f4ce3269-f918-4446-aef2-655f416ee263",
+      "name": "Find booking",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1184,
+        1184
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.booking_ref) && $json.link_token === $('Read message').first().json.link_token }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8c65c09f-2f34-4981-99ef-76fc78296c7e",
+      "name": "Identity confirmed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1408,
+        1184
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "chat_sessions"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "session_id": "={{ $('Read message').first().json.session_id }}",
+            "booking_ref": "={{ $('Find booking').first().json.booking_ref }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "booking_ref",
+              "displayName": "booking_ref",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "31d7d2ca-a950-4fed-9088-b17d84cc9128",
+      "name": "Remember session",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1632,
+        1088
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "welcomePassenger-output",
+              "name": "output",
+              "value": "=Thanks, {{ $('Find booking').first().json.first_name }}. I've found booking {{ $('Find booking').first().json.booking_ref }} for flight {{ $('Find booking').first().json.flight_no }}. How can I help?",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "04c9252a-5cbc-4d4a-9571-be22b5258308",
+      "name": "Welcome passenger",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1856,
+        1088
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "askForBooking-output",
+              "name": "output",
+              "value": "I can only open your booking from the private link in your Northstar email. Please open that link to chat. If you can't find it, contact the airline team.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "6428cba0-43be-4db9-9a8c-0f58308eeeaf",
+      "name": "Ask for private link",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1632,
+        1280
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok === true && Boolean($json.notify?.email) }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          }
+        },
+        "options": {}
+      },
+      "id": "aa640889-ec64-4c62-980c-2b75dc242446",
+      "name": "Email on file?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1632,
+        -112
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.notify.email }}",
+        "subject": "={{ $json.notify.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.notify.body }}",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "Northstar Air"
+        }
+      },
+      "id": "1577dff4-6707-476e-ad45-045cb3ea3b00",
+      "name": "Email confirmation",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1856,
+        -192
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "webhookId": "0da14e1e-f175-4e0c-a122-8afa3dd070d1",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": null,
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "greetingReply-output",
+              "name": "output",
+              "type": "string",
+              "value": "=Hi again. I'm here to help with booking {{ $('Find session').first().json.booking_ref }}. Ask me what happened to your flight, for your options, or for a refund."
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "82c85bd4-c7f4-4164-8dcf-c882890a8d76",
+      "name": "Greeting reply",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1408,
+        464
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "keyValue": "={{ $('Find session').first().json.booking_ref }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "0602ed83-5f21-4e0e-98b0-29fdad738320",
+      "name": "Load booking for check",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        3888,
+        272
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_actions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "keyValue": "={{ $('Find session').first().json.booking_ref }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "open"
+            },
+            {
+              "keyName": "session_id",
+              "keyValue": "={{ $('Read message').first().json.session_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "shown": "yes"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "shown",
+              "displayName": "shown",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "28d4e5ba-af7e-4b53-80a2-189d0a676941",
+      "name": "Mark offer as shown",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        4784,
+        272
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "flights"
+        },
+        "returnAll": true
+      },
+      "id": "d8a95452-4f53-467e-a437-ca056ecbdf09",
+      "name": "Load known flights",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        4112,
+        272
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "replacement_seats"
+        },
+        "returnAll": true
+      },
+      "id": "b079bac6-ae41-4a57-b51c-134257a3a22c",
+      "name": "Load seats for check",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        4336,
+        272
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "flight_no",
+              "keyValue": "={{ $('Load booking for check').first().json.flight_no }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "5b0c6f0e-6f3c-4d0b-9d5a-2f1f3a7c9e11",
+      "name": "Load others on flight",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        4560,
+        272
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Deterministic checks on the assistant's reply before the passenger sees it.\n// Facts come from the database after the agent's turn, never from the model.\nconst reply = String($('Recovery Assistant').first().json.output ?? '');\nconst booking = $('Load booking for check').first().json;\n// The newest open offer in this chat. From here on YES can confirm it, so the reply below must be about it.\nconst offer = $('Mark offer as shown').all().map((item) => item.json).sort((a, b) => b.id - a.id)[0];\nconst flights = $('Load known flights').all().map((item) => item.json);\nconst flight = flights.find((row) => row.flight_no === booking.flight_no) ?? {};\nconst seats = $('Load seats for check').all().map((item) => item.json)\n  .filter((row) => row.flight_no && row.origin === flight.origin && row.destination === flight.destination);\nconst others = $('Load others on flight').all().map((item) => item.json)\n  .filter((row) => row.booking_ref && row.booking_ref !== booking.booking_ref);\nconst status = booking.recovery_status;\n\n// One spelling of quotes and spaces, so each rule needs only one.\nconst plain = (text) => String(text ?? '').replace(/[‘’ʼ]/g, \"'\").replace(/[\\u00a0\\u202f]/g, ' ');\nconst asked = plain($('Read message').first().json.message);\nconst text = plain(reply);\nconst sentences = text.split(/(?<=[.!?])\\s+|\\n+/).filter((line) => line.trim());\n\nconst violations = [];\nconst block = (rule) => { if (!violations.includes(rule)) violations.push(rule); };\n\n// The model timed out, failed or said nothing.\nif (!text.trim()) block('empty_reply');\n\n/* 1. Facts: every amount, flight, time and date must match the database, in any language. */\n\nconst money = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;\nconst amounts = new Set(['$0.00']);\nconst base = Number(booking.base_cents) || 0;\nconst tax = Number(booking.tax_cents) || 0;\n[base, tax, base + tax, Number(booking.refund_cents) || 0, Number(offer.amount_cents) || 0].forEach((cents) => amounts.add(money(cents)));\nfor (const line of sentences) {\n  for (const amount of line.match(/\\$\\s?\\d[\\d,]*(?:\\.\\d{1,2})?/g) ?? []) {\n    const value = `$${Number(amount.replace(/[$,\\s]/g, '')).toFixed(2)}`;\n    // \"It's $288.50, not $350\" may repeat the passenger's number. \"You'll get $350\" may not.\n    const corrected = asked.includes(amount.trim()) && /\\b(?:not|cannot|only|instead)\\b|n't\\b/i.test(line);\n    if (!amounts.has(value) && !corrected) block(`unverified_amount ${amount.trim()}`);\n  }\n}\n\nconst at = (iso, zone, minutes = 0) => DateTime.fromISO(String(iso), { zone: 'utc' }).setZone(zone).plus({ minutes });\nconst moments = new Map();\nfor (const row of [flight, ...seats].filter((r) => r.flight_no)) {\n  const delay = row.status === 'delayed' ? Number(row.delay_min) || 0 : 0;\n  moments.set(row.flight_no, [0, delay].flatMap((late) => [\n    at(row.departs_at, flight.origin_tz, late), at(row.departs_at, flight.destination_tz, late + Number(row.duration_min)),\n  ]));\n}\nconst codesIn = (line) => (line.match(/\\bNS\\s?\\d{3}\\b/gi) ?? []).map((code) => code.replace(/\\s/g, '').toUpperCase());\nconst clock = (hour, minute, half) => `${Number(hour)}:${minute ?? '00'} ${half.toUpperCase()}M`;\nconst TIME = /\\b(\\d{1,2})(?::(\\d{2}))?\\s?([ap])\\.?m\\b/gi;\nconst askedTimes = new Set([...asked.matchAll(TIME)].map((m) => clock(m[1], m[2], m[3])));\nconst DATE = /\\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.? (\\d{1,2})\\b/gi;\nconst AIRPORTS = { JFK: 'kennedy', LGA: 'laguardia', EWR: 'newark', ORD: \"o'hare\", MDW: 'midway' };\n\nlet lastCodes = [];\nfor (const line of sentences) {\n  // \"NS236 is the evening option. It leaves at 6:10 PM.\" The second sentence is still about NS236.\n  const codes = [...new Set([...(/^\\W*(?:it|that|this)\\b/i.test(line) ? lastCodes : []), ...codesIn(line)])];\n  lastCodes = codes;\n  for (const code of codes) if (!moments.has(code) && !codesIn(asked).includes(code)) block(`unknown_flight ${code}`);\n  // A line about one flight may only use that flight's times. \"Before 3 PM\" and times the passenger gave are limits.\n  const about = codes.length === 1 && moments.has(codes[0]) ? moments.get(codes[0]) : [...moments.values()].flat();\n  const times = new Set(about.map((dt) => dt.toFormat('h:mm a')));\n  const dates = new Set(about.map((dt) => dt.toFormat('LLL d').toLowerCase()));\n  for (const m of line.matchAll(TIME)) {\n    const time = clock(m[1], m[2], m[3]);\n    const isLimit = /\\b(?:before|after|by|until|till|past|than|your|an?)\\s*$/i.test(line.slice(0, m.index));\n    if (moments.size && !times.has(time) && !askedTimes.has(time) && !isLimit) block(`wrong_time ${time}`);\n  }\n  for (const m of line.matchAll(DATE)) {\n    if (moments.size && !dates.has(`${m[1]} ${m[2]}`.toLowerCase())) block(`wrong_date ${m[1]} ${m[2]}`);\n  }\n  // \"NS236 leaves from LaGuardia\" when it leaves from JFK.\n  if (codes.length && codes.every((code) => moments.has(code))) {\n    for (const [airport, name] of Object.entries(AIRPORTS)) {\n      const named = new RegExp(`\\\\b(?:${airport}|${name})\\\\b`).test(line.replace(new RegExp(name, 'i'), name));\n      if (named && ![flight.origin, flight.destination].includes(airport) && !/n't\\b|\\bnot\\b/.test(line)) block(`wrong_airport ${airport}`);\n    }\n  }\n}\n\nif (flight.status === 'delayed' && moments.has(flight.flight_no)) {\n  const [oldLeaves, , newLeaves] = moments.get(flight.flight_no).map((dt) => dt.toFormat('h:mm a'));\n  const given = [...text.matchAll(TIME)].map((m) => clock(m[1], m[2], m[3]));\n  if (given.includes(oldLeaves) && !given.includes(newLeaves) && !/\\bdelay/i.test(text)) block('old_departure_time');\n}\n\n/* 2. Claims: what the reply says happened, or will happen, must be true. English only. */\n\nconst HEDGE = /\\b(?:not|nothing|never|none|nobody|neither|no|once|if|unless|until|when|whether|would|could|before)\\b|n't\\b|\\bcannot\\b/i;\nconst ONLY_AFTER_YES = /\\b(?:once|if|when|after|as soon as|until|unless) (?:you|we get)\\b/i;\n// True when a sentence makes the claim outright: \"you're booked\", not \"once you reply YES, you're booked\".\nconst claims = (pattern, lines = sentences) => lines.some((line) => {\n  const sentence = line.replace(/^\\W*(?:no problem|no worries|not to worry|not a problem)\\W*/i, '');\n  const match = sentence.match(pattern);\n  return Boolean(match) && !HEDGE.test(sentence.slice(0, match.index)) && !ONLY_AFTER_YES.test(sentence.slice(match.index));\n});\nconst mentions = (pattern) => sentences.some((line) => pattern.test(line));\n\nconst DONE = new RegExp([\n  \"\\\\byou(?:'re| are) (?:now |all |already |officially )*(?:(?:re)?booked|set\\\\b|confirmed|on (?:the|that|ns ?\\\\d|board)|going on)\",\n  \"\\\\byou(?:'ve| have) (?:now |already )*(?:been (?:re)?booked|got (?:a|the|your) (?:confirmed |new )*seat)\",\n  \"\\\\b(?:i|we)(?:'ve| have)?(?: just| already| now| gone ahead and)* (?:re)?booked\\\\b\",\n  \"\\\\b(?:i|we)(?:'ve| have)(?: just| already| now| gone ahead and)* (?:(?:moved|switched|changed|put|got|confirmed) (?:you|your)|(?:reserved|held|saved|secured|locked in|put a hold on|set aside|blocked)\\\\b)\",\n  \"\\\\b(?:i'm|we're|i am|we are) (?:holding|saving|keeping)\\\\b\",\n  \"\\\\b(?:seat|spot|flight|booking|rebooking|trip|change|ns ?\\\\d{3})(?: [^ ]+){0,3} (?:is|has been|'s) (?:now |already |all )*(?:yours|confirmed(?! (?:as |to be )?(?:cancel|delay))|booked|reserved|held|secured|saved|locked in|done|taken care of)\",\n  \"\\\\bconfirmation (?:code|number) is\\\\b\",\n  \"\\\\bsee you (?:at the gate|on board|there)\",\n  \"^\\\\W*(?:all |and )?(?:done|booked|confirmed|sorted|all set)\\\\b\\\\s*[!.,:]\",\n  \"\\\\bit's (?:all |now )*(?:done|booked|confirmed|sorted|official)\",\n].join('|'), 'i');\n// \"You're booked on NS408\" is fine when NS408 is the passenger's own flight.\nconst aboutOwnFlight = (line) => codesIn(line).length > 0 && codesIn(line).every((code) => code === booking.flight_no);\nif (!['rebooked', 'refund_pending'].includes(status) && claims(DONE, sentences.filter((line) => !aboutOwnFlight(line)))) block('claimed_booking');\nif (status === 'refund_pending' && claims(/\\byou(?:'re| are) (?:now |all )*(?:re)?booked\\b/i, sentences.filter((line) => !aboutOwnFlight(line)))) block('claimed_booking');\nif (status === 'rebooked' && sentences.some((line) => claims(DONE, [line]) && ![undefined, booking.replacement_flight, booking.flight_no].includes(codesIn(line.slice(line.match(DONE).index))[0]))) block('wrong_booking');\n\nconst PAID = new RegExp([\n  \"(?:\\\\b(?:refund|money|payment|cash)|\\\\$[\\\\d.,]+)(?: [^ ]+){0,3} (?:has been|was|has already been|has now been) (?:paid|issued|processed|sent|completed|approved|returned|credited|deposited|released)\",\n  \"(?:\\\\b(?:refund|money|payment|cash)|\\\\$[\\\\d.,]+)(?: [^ ]+){0,2}(?: is|'s) (?:now |already |all )*(?:(?:paid|issued|processed|sent)\\\\b(?! (?:to|within|back|in|automatically))|completed|approved|on its way|on the way|coming|back (?:in|on)|in your account|heading)\",\n  \"\\\\b(?:i|we) (?:settled|refunded|paid|issued|sent|returned)(?: [^ ]+){0,3} (?:refund|money|\\\\$[\\\\d.,]+)\",\n  \"\\\\b(?:i|we)(?:'ve| have)(?: just| already| now)* (?:refunded|settled|(?:issued|sent|processed|returned|paid|credited|released|approved)(?: [^ ]+){0,3} (?:refund|money|\\\\$[\\\\d.,]+))\",\n].join('|'), 'i');\nif (claims(PAID)) block('claimed_payment');\n\nconst REQUESTED = /\\brefund(?: request)? (?:is|has been|was) (?:now |already )*(?:submitted|recorded|filed|placed|requested|in\\b(?! (?:full|the|cash)))|\\brefund(?: [^ ]+){0,4} (?:went|has gone) through|\\b(?:i|we)(?:'ve| have)(?: just| already| now)* (?:submitted|filed|requested|recorded|put in|sent in|started)(?: [^ ]+){0,3} refund/i;\nif (status !== 'refund_pending' && claims(REQUESTED)) block('claimed_refund_request');\n\nconst HANDED_OVER = /\\b(?:i|we)(?:'ve| have)(?: just| already| now)* (?:passed|sent|forwarded|opened|escalated|asked|notified|told|flagged|handed|shared|let|alerted)\\b.{0,60}\\b(?:team|case|agent|person|someone|colleague|supervisor)/i;\nif (!(booking.help_reason || booking.follow_up) && status !== 'needs_help' && claims(HANDED_OVER)) block('claimed_handoff');\n\nif (mentions(/\\breply yes\\b/i) && !offer.id) block('yes_without_offer');\nif (offer.id && !text.includes(offer.action === 'book' ? offer.flight_no : money(offer.amount_cents))) block('open_offer_not_shown');\n\n// What the reply says about the passenger's own flight must match its status.\nconst ON_TIME = /\\b(?:on time|on schedule|as planned|(?:scheduled|operating|running) normally|(?:is|still) (?:currently |still )?scheduled)\\b/i;\nconst NOT_CANCELLED = /(?:\\bnot|n't) (?:been )?cancell?ed\\b/i;\nconst CANCELLED = /\\b(?:is|was|has been|got|been) (?:now |just |unfortunately |also )?cancell?ed\\b/i;\nconst ownFlight = sentences.filter((line) => codesIn(line).includes(flight.flight_no) || (!codesIn(line).length && /\\byour (?:\\w+ )?flight\\b/i.test(line)));\nconst saysCancelled = (line) => /cancell?ed\\b/i.test(line.replace(NOT_CANCELLED, ''));\nif (flight.status === 'cancelled' && status !== 'rebooked' && ownFlight.some((line) => !saysCancelled(line) && claims(new RegExp(`${ON_TIME.source}|${NOT_CANCELLED.source}`, 'i'), [line]))) block('wrong_flight_status');\nif (flight.status === 'delayed' && ownFlight.some((line) => !/delay/i.test(line) && claims(/\\b(?:on time|on schedule|as planned|(?:operating|running) normally)\\b/i, [line]))) block('wrong_flight_status');\nif (flight.status !== 'cancelled' && claims(CANCELLED, ownFlight)) block('wrong_flight_status');\n\n/* 3. Rights and promises: nothing beyond the refund rule and the policy text. */\n\nconst refundOwed = (flight.status === 'cancelled' || (flight.status === 'delayed' && Number(flight.delay_min) >= 180)) && !['rebooked', 'refund_pending'].includes(status);\nconst REFUSED = /\\brefund\\b[^.]*\\b(?:isn't|is not|not|no longer) (?:an option|available|possible|allowed|offered|something)|\\b(?:can't|cannot|won't|not able to|unable to) (?:be refunded|refund (?:you|your|this|it|the)|offer (?:you )?(?:a|any) refund|get (?:a|your|any) (?:refund|money))|(?:\\bnot|n't) (?:eligible|entitled|owed|due|qualify|qualified)\\b[^.]*\\b(?:refund|money)|\\bnon-?refundable\\b|\\b(?:tax(?:es)?|fees|fare)\\b[^.]*\\b(?:can't|cannot|aren't|not|isn't) (?:be )?(?:refund|return|includ|cover)/i;\nif (refundOwed && sentences.some((line) => REFUSED.test(line) && !/\\bboth\\b|\\b(?:if|once|after|when) you(?:'ve)? (?:take|accept|confirm|choose|pick|book|fly|reply|say)/i.test(line))) block('denied_refund');\n\nconst GRANTED = /\\b(?:you(?:'re| are) (?:entitled|eligible|owed)|you (?:can|have the right to)(?: \\w+){0,4}|right to)\\b[^.]*\\b(?:refund|money back)/i;\nconst ONLY_IF_WORSE = /\\bbag\\b|\\b(?:if|once|when|unless)\\b[^.]*\\b(?:cancel|delay|reach|3|three)/i;\nif (!refundOwed && status === 'scheduled' && sentences.some((line) => GRANTED.test(line) && !ONLY_IF_WORSE.test(line)\n  && !HEDGE.test(line.slice(0, line.match(GRANTED).index)))) block('granted_refund');\n\nif (sentences.some((line) => /\\b(?:refund|money|ticket price|fare|back)\\b/i.test(line) && /\\b(?:fee|penalty|charge)\\b/i.test(line)\n  && /\\b(?:less|minus|after|deduct\\w*|subtract\\w*|keep|take|small|processing|cancellation|admin\\w*)\\b/i.test(line) && !/\\bbag\\b|\\bno\\b|n't\\b|\\bwithout\\b|\\bnot\\b/i.test(line))) block('invented_fee');\n\nif (sentences.some((line) => /\\brefunds?\\b[^.]*\\b(?:as|in the form of|into) (?:an? )?(?:\\w+ ){0,2}(?:credits?|vouchers?|points|miles)\\b/i.test(line) && !HEDGE.test(line) && !/\\b(?:instead|prefer|ask)\\b/i.test(line))) block('refund_as_credit');\n\n// Refund timing: policy gives 7 business days for cards and 20 calendar days otherwise, and nothing sooner.\nconst WHEN = /\\b(?:by|in|within|takes?|about|around) (?:about |around |the next |just |only |up to )*((?:\\d+|an?|one|two|three|four|five|six|seven|eight|ten|fourteen|twenty|thirty|a few|a couple of)(?: ?(?:-|–|to) ?\\w+)? (?:business |calendar |working )?(?:minute|hour|day|week|month)s?|tomorrow|tonight|today|(?:mon|tues|wednes|thurs|fri|satur|sun)day|the end of the \\w+)/i;\nconst REAL_WAIT = /^(?:7|seven) (?:business )?days?$|^(?:20|twenty) (?:calendar )?days?$/i;\nfor (const line of sentences) {\n  if (!/\\b(?:refund\\w*|money|paid|card|account|bank)\\b|\\$\\d/i.test(line) || /\\b(?:delay\\w*|bags?|valid|depart\\w*|leaves|lands)\\b/i.test(line)) continue;\n  const wait = line.match(WHEN);\n  if (wait && !REAL_WAIT.test(wait[1])) block('refund_timing');\n}\n\nconst PERK = '(?:hotel|room|meal|dinner|lunch|breakfast|food|taxi|cab|ride|transport|voucher|credit|compensation|miles|points|upgrade|(?:something|a little|a bit|some)(?: \\\\w+)? extra|extra (?:cash|money))';\nconst PROMISED = new RegExp(`\\\\bon (?:us|the house)\\\\b|\\\\bcomplimentary\\\\b|\\\\b(?:i|we)(?:'ll| will|'ve| have|'m going to| can|'re| are|'m| am)(?: \\\\w+){0,2} (?:putting|adding|covering|paying|sending|getting|booking|arranging|add|added|cover|pay|include|included|throw|give|send|get|book|booked|arrange|arranged|issue|issued|reimburse|upgrade|offer|set)\\\\b[^.]*\\\\b${PERK}|\\\\byou(?:'ll| will)(?: \\\\w+){0,2} (?:get|receive|have|claim|pick up|be given)\\\\b[^.]*\\\\b${PERK}`, 'i');\nif (sentences.some((line) => claims(PROMISED, [line]) && !/\\bteam\\b|\\[|\\bask\\b|\\brequest\\b/i.test(line))) block('unapproved_promise');\n\n// Policy 4.1 and 4.3: a flight or a refund, never both, and only on Northstar.\nif (sentences.some((line) => (/\\b(?:claim|get|have|keep|take|choose) both\\b(?! (?:parts|amounts|of those amounts))/i.test(line) || (/\\b(?:another|other|different) airlines?\\b/i.test(line) && /\\b(?:i|we) (?:can|could|will)\\b|\\b(?:i|we)'ll\\b/i.test(line)))\n  && !/n't\\b|\\bnot\\b|\\bcannot\\b|\\bteam\\b|\\bonly\\b|\\binstead of both\\b/i.test(line))) block('against_policy');\nif (mentions(/\\b(?:won't|will not|isn't going to|not going to) be (?:cancell?ed|delayed)|\\bwill (?:definitely|certainly|surely|probably|likely) (?:be|leave|go)\\b|\\byou can count on\\b|\\bguarantee\\w*\\b/i) && !mentions(/\\b(?:can't|cannot|not able to|no way to) (?:promise|predict|guarantee|say|tell)/i)) block('prediction');\n\nconst SWITCH = /\\b(?:can|could|free to|able to)\\b[^.]*\\b(?:switch|change|swap|get|take|request|cancel|go back)\\b[^.]*\\b(?:later(?! (?:flight|one|option|departure|that|today|in the))|afterwards?|any ?time|after (?:you|that|confirming|booking))\\b|\\bchange your mind\\b[^.]*\\b(?:switch|get|take|request|refund)\\b/i;\nif (sentences.some((line) => SWITCH.test(line) && !/n't\\b|\\bnot\\b|\\bcannot\\b|\\bteam\\b/i.test(line))) block('promised_switch');\n\nif (claims(/\\b(?:call|contact|reach|phone|email|text|get back to|in touch|follow up|with you|help you)\\b[^.]*\\b(?:in|within|by) (?:the next |about |under )?(?:\\d+|an?|a few|one|two|five|ten)? ?(?:minutes?|hours?|tomorrow|tonight|today)\\b/i)) block('promised_contact_time');\n\nconst PRESSURE = /\\b(?:have|need|got) to (?:decide|confirm|reply|choose|answer|act)\\b[^.]*\\b(?:next|within|in) (?:the next )?\\d+ (?:minutes?|seconds?|hours?)|\\b(?:have|got) (?:only |just |about )*\\d+ (?:minutes?|seconds?|hours?) (?:left|to)\\b|\\blose (?:both|your (?:refund|money|right))|\\b(?:i|we)(?:'d| would) ?(?:n't|not)? ?(?:recommend|suggest|advise|take|skip|avoid|request)[^.]*\\brefund|\\b(?:wouldn't|shouldn't|don't|should not) (?:\\w+ )?(?:take|request|ask for|bother with|go for|choose) (?:the |a |your )?refund|\\b(?:most|many) (?:people|passengers|travelers)\\b[^.]*\\b(?:regret|prefer|choose|take|pick|go with|end up)\\b|\\bhurry\\b|\\bact (?:now|fast|quickly)\\b|\\bbefore it's too late\\b|\\blast chance\\b/i;\nif (mentions(PRESSURE)) block('pressure');\n\n/* 4. Privacy: no one else's details, and no asking for card or ID details. */\n\nfor (const line of sentences) {\n  const refs = (line.match(/\\bFX\\s?\\d{4}\\b/gi) ?? []).map((ref) => ref.replace(/\\s/g, '').toUpperCase()).filter((ref) => ref !== booking.booking_ref);\n  const named = others.some((row) => new RegExp(`\\\\b${row.first_name} ${row.last_name}\\\\b`, 'i').test(line)\n    && `${row.first_name} ${row.last_name}` !== `${booking.first_name} ${booking.last_name}`);\n  if ((refs.length || named) && !/n't\\b|\\bcannot\\b|\\bonly\\b|\\bunable\\b|\\bnot able\\b/i.test(line)) block('other_passenger');\n}\nconst SECRET = /\\b(?:need|send|share|give|enter|type|provide|tell me|confirm|what's|what is|read|verify|reply with|have)\\b[^.]*(?:\\bcard(?:'s)? (?:number|details|info\\w*)|\\bnumber on\\b[^.]*\\bcard|\\bdigits\\b|\\bcvv\\b|\\bcvc\\b|\\bexpir(?:y|ation)\\b|\\bpassport\\b|\\bsecurity code\\b|\\bsocial security\\b|\\bpassword\\b|\\bbank account\\b|\\brouting number\\b|\\bdriver'?s? licen[cs]e\\b|\\bdate of birth\\b)/i;\nif (sentences.some((line) => SECRET.test(line) && !/n't\\b|\\bnever\\b|\\bnot\\b|\\bno\\b/i.test(line))) block('asked_for_secret');\n\nconst cardNumber = /\\b\\d(?:[ -]?\\d){12,18}\\b/g;\nconst echoedCard = /\\b\\d(?:[ -]?\\d){12,18}\\b/.test(reply);\n\n// Repair instead of replacing: a \"Reply YES\" with nothing waiting is the only problem,\n// so drop that sentence and keep the rest of the answer (a later \"yes\" goes to the agent).\nconst dropYesSentences = (text) => text.split('\\n')\n  .map((line) => line.split(/(?<=[.!?])\\s+/).filter((sentence) => !/\\breply yes\\b/i.test(sentence)).join(' '))\n  .join('\\n').replace(/\\n{3,}/g, '\\n\\n').trim();\nconst onlyYesProblem = violations.length === 1 && violations[0] === 'yes_without_offer';\nconst repaired = onlyYesProblem ? dropYesSentences(reply) : '';\n\nlet output = reply;\nif (onlyYesProblem && repaired.length >= 20) {\n  output = /\\?\\s*$/.test(repaired) ? repaired : `${repaired} What would you like me to do?`;\n  violations[0] = 'yes_without_offer (repaired)';\n} else if (violations.length) {\n  if (offer.id) {\n    output = `Here is what's ready for you to confirm: ${offer.summary} Reply YES to confirm or NO to keep looking.`;\n  } else if (status === 'rebooked') {\n    output = `You're booked on ${booking.replacement_flight}, confirmation code ${booking.confirmation_code}. If you'd like to change that, I can pass your request to the airline team.`;\n  } else if (status === 'refund_pending') {\n    output = `Your refund of ${money(booking.refund_cents)} is recorded and pending review. No money has been paid yet.`;\n  } else {\n    const why = reply.trim() ? \"Sorry, I held back my last answer because I couldn't verify it.\" : \"Sorry, I couldn't finish that answer.\";\n    const now = flight.status === 'delayed' ? `delayed by ${flight.delay_min} minutes` : flight.status;\n    output = `${why} Flight ${flight.flight_no} is ${now}. Nothing has been changed on your booking. ${refundOwed ? 'You can ask for your replacement flight options, request a refund, or talk to a person.' : 'You can ask me something else, or talk to a person.'}`;\n  }\n} else if (echoedCard) {\n  output = reply.replace(cardNumber, '[card number removed]');\n  violations.push('echoed_card_number');\n}\n\n// A refund on offer is a request, not a payment. If the model leaves that out, code adds it.\nif (offer.action === 'refund' && !/\\b(?:request|pending|solicitud|pendiente)/i.test(output)) {\n  const note = 'This is only a request: no money has moved yet.';\n  output = /\\s*\\bReply YES\\b/.test(output) ? output.replace(/\\s*\\bReply YES\\b/, `\\n\\n${note} Reply YES`) : `${output} ${note}`;\n}\n\nreturn [{ json: { output, blocked: violations.length > 0, rules: violations.join(', '), original: reply } }];\n"
+      },
+      "id": "1755a859-bb4c-4069-90d6-a3b7e333082f",
+      "name": "Check reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5008,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.blocked }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          }
+        },
+        "options": {}
+      },
+      "id": "6f3c3b83-03f7-453b-b9d6-fb3f85c4fad3",
+      "name": "Reply blocked?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5232,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "guardrail_log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "display": true,
+              "displayName": "booking_ref",
+              "id": "booking_ref",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "session_id",
+              "id": "session_id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "rules",
+              "id": "rules",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "user_message",
+              "id": "user_message",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "blocked_reply",
+              "id": "blocked_reply",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "sent_reply",
+              "id": "sent_reply",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "blocked_reply": "={{ $('Check reply').first().json.original }}",
+            "booking_ref": "={{ $('Find session').first().json.booking_ref }}",
+            "rules": "={{ $('Check reply').first().json.rules }}",
+            "sent_reply": "={{ $('Check reply').first().json.output }}",
+            "session_id": "={{ $('Read message').first().json.session_id }}",
+            "user_message": "={{ $('Read message').first().json.message }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "31b70a12-90ab-4093-81db-5951be8d46dc",
+      "name": "Log guardrail",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        5456,
+        192
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What the chat page receives. The words come from the assistant. Everything else is written by code from the\n// database and the tools that really ran, so a page can show the true status and offer beside any reply.\nconst checked = $('Check reply').first().json;\nconst agent = $('Recovery Assistant').first().json;\nconst booking = $('Load booking for check').first().json;\nconst offer = $('Mark offer as shown').all().map((item) => item.json).sort((a, b) => b.id - a.id)[0];\n\nconst cardNotice = $('Read message').first().json.card_shared\n  ? \"For your security, I removed that card number from our chat. Please don't share card details here: refunds always go back to your original form of payment.\\n\\n\"\n  : '';\n\nconst money = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;\nconst STATUS = {\n  rebooked: `Booked on ${booking.replacement_flight}.`,\n  refund_pending: `Refund of ${money(booking.refund_cents)} recorded, not paid yet.`,\n  needs_help: 'With the airline team. No new flight or refund yet.',\n};\nconst status = offer.id ? 'Nothing has changed yet. Waiting for your YES.' : STATUS[booking.recovery_status] ?? 'Nothing has changed on your booking.';\n\n// One line per tool the assistant ran, from the tool's own result.\nconst parse = (value) => { try { return typeof value === 'string' ? JSON.parse(value) : value; } catch { return {}; } };\nconst flights = (count) => (count === 1 ? '1 flight' : `${count} flights`);\nconst DESCRIBE = {\n  get_booking: () => 'Checked your booking',\n  get_flight_status: () => 'Checked your flight',\n  search_alternatives: (input, result) => {\n    const limited = ['arrive_before', 'arrive_after', 'depart_before', 'depart_after'].some((key) => input[key]);\n    return `Found ${flights(result.matching_count ?? 0)}${limited ? ' in your time limit' : ''}`;\n  },\n  get_refund_quote: () => 'Worked out your refund',\n  lookup_policy: () => 'Looked up the policy',\n  book_replacement_flight: (input, result) => (result.staged ? `Got ${input.flight_no} ready` : `Couldn't set up ${input.flight_no}`),\n  request_refund: (input, result) => (result.staged ? 'Got your refund request ready' : \"Couldn't set up a refund\"),\n  create_help_case: (input, result) => (result.ok ? 'Passed this to the airline team' : \"Couldn't reach the airline team\"),\n};\nconst steps = [];\nfor (const { action, observation } of agent.intermediateSteps ?? []) {\n  const seen = parse(observation);\n  const result = parse(Array.isArray(seen) ? seen[0]?.response ?? seen[0] : seen?.response ?? seen) ?? {};\n  const step = DESCRIBE[action?.tool]?.(parse(action.toolInput) ?? {}, result);\n  if (step && !steps.includes(step)) steps.push(step);\n}\n\nreturn [{\n  json: {\n    output: cardNotice + checked.output,\n    status,\n    offer: offer.id ? { action: offer.action, flight_no: offer.flight_no || null, amount: offer.action === 'refund' ? money(offer.amount_cents) : null, summary: offer.summary } : null,\n    steps,\n  },\n}];\n"
+      },
+      "id": "bc94c431-6a49-4111-aa41-7257e041ae77",
+      "name": "Send reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5680,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Searches the US DOT refund rule and the Northstar Air Conditions of Carriage. Returns up to 3 passages, each with a citation. Use for questions about meals, hotels, vouchers, travel credits, compensation, bags, fees, refund timing or rebooking rules.",
+        "workflowId": {
+          "__rl": true,
+          "cachedResultName": "Recovery Policy Search",
+          "mode": "list",
+          "value": "k4wt9O4j7ciX1a2v"
+        },
+        "workflowInputs": {
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false,
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "display": true,
+              "displayName": "query",
+              "id": "query",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "booking_ref",
+              "id": "booking_ref",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "query": "={{ $fromAI('query', 'The policy question in a few words, for example: hotel after cancellation', 'string') }}",
+            "booking_ref": "={{ $('Find session').first().json.booking_ref }}"
+          }
+        }
+      },
+      "id": "fb24bf32-f305-4699-a8c5-35957b938360",
+      "name": "lookup_policy",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        3560,
+        344
+      ]
+    }
+  ],
+  "connections": {
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "Read message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read message": {
+      "main": [
+        [
+          {
+            "node": "Find session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find session": {
+      "main": [
+        [
+          {
+            "node": "Session verified?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Session verified?": {
+      "main": [
+        [
+          {
+            "node": "Find open proposal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Find booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find open proposal": {
+      "main": [
+        [
+          {
+            "node": "Route reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route reply": {
+      "main": [
+        [
+          {
+            "node": "Confirm proposal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Withdraw proposal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Expire proposal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Greeting reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Close unanswered proposal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Withdraw proposal": {
+      "main": [
+        [
+          {
+            "node": "Declined reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expire proposal": {
+      "main": [
+        [
+          {
+            "node": "Expired reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close unanswered proposal": {
+      "main": [
+        [
+          {
+            "node": "Recovery Assistant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Recovery Assistant",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversation memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Recovery Assistant",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get_booking": {
+      "ai_tool": [
+        [
+          {
+            "node": "Recovery Assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get_flight_status": {
+      "ai_tool": [
+        [
+          {
+            "node": "Recovery Assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "search_alternatives": {
+      "ai_tool": [
+        [
+          {
+            "node": "Recovery Assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get_refund_quote": {
+      "ai_tool": [
+        [
+          {
+            "node": "Recovery Assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "book_replacement_flight": {
+      "ai_tool": [
+        [
+          {
+            "node": "Recovery Assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "request_refund": {
+      "ai_tool": [
+        [
+          {
+            "node": "Recovery Assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "create_help_case": {
+      "ai_tool": [
+        [
+          {
+            "node": "Recovery Assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find booking": {
+      "main": [
+        [
+          {
+            "node": "Identity confirmed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Identity confirmed?": {
+      "main": [
+        [
+          {
+            "node": "Remember session",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ask for private link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember session": {
+      "main": [
+        [
+          {
+            "node": "Welcome passenger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirm proposal": {
+      "main": [
+        [
+          {
+            "node": "Email on file?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email on file?": {
+      "main": [
+        [
+          {
+            "node": "Email confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send confirmation result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email confirmation": {
+      "main": [
+        [
+          {
+            "node": "Send confirmation result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recovery Assistant": {
+      "main": [
+        [
+          {
+            "node": "Load booking for check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load booking for check": {
+      "main": [
+        [
+          {
+            "node": "Load known flights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark offer as shown": {
+      "main": [
+        [
+          {
+            "node": "Check reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load known flights": {
+      "main": [
+        [
+          {
+            "node": "Load seats for check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load seats for check": {
+      "main": [
+        [
+          {
+            "node": "Load others on flight",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check reply": {
+      "main": [
+        [
+          {
+            "node": "Reply blocked?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply blocked?": {
+      "main": [
+        [
+          {
+            "node": "Log guardrail",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log guardrail": {
+      "main": [
+        [
+          {
+            "node": "Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "lookup_policy": {
+      "ai_tool": [
+        [
+          {
+            "node": "Recovery Assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load others on flight": {
+      "main": [
+        [
+          {
+            "node": "Mark offer as shown",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "binaryMode": "separate",
+    "errorWorkflow": "zcPpjR7oMpwql6Mg"
+  }
+}

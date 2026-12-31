@@ -1,0 +1,177 @@
+{
+  "id": "k4wt9O4j7ciX1a2v",
+  "name": "Recovery Policy Search",
+  "nodes": [
+    {
+      "id": "b96660f3-5df7-4585-b8e5-945fc33d8903",
+      "name": "When called by the assistant",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query",
+              "type": "string"
+            },
+            {
+              "name": "booking_ref",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "04d3649c-e0c4-4acc-b887-cd47e017e329",
+      "name": "Load policy chunks",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "policy_chunks"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "keyValue": "={{ $('When called by the assistant').first().json.booking_ref || '-' }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "0155d6af-4f42-4b88-be79-b2cdc5cbd25f",
+      "name": "Load booking",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "flights"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "flight_no",
+              "keyValue": "={{ $('Load booking').first().json.flight_no || '-' }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "90644b57-9362-409b-ab12-426d8546f924",
+      "name": "Load flight",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "28e8bfa7-426f-43fa-9fc9-7f8a7a0f4c34",
+      "name": "Search policy",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Policy lookup: BM25 keyword retrieval over the policy_chunks table (DOT rule + Northstar Conditions).\n// Deterministic and citable: every passage comes back with its document and section.\nconst query = String($('When called by the assistant').first().json.query ?? '').slice(0, 300);\nconst chunks = $('Load policy chunks').all().map((item) => item.json).filter((row) => row.text);\n\nconst SYNONYMS = {\n  hotel: ['overnight', 'room', 'accommodation'], meal: ['food', 'voucher', 'eat'], voucher: ['credit', 'meal'],\n  refund: ['money', 'back', 'reimburse'], money: ['refund'], compensation: ['cash', 'compensate', 'owed'],\n  bag: ['baggage', 'luggage', 'suitcase'], baggage: ['bag'], luggage: ['bag'], late: ['delay'], delay: ['late', 'hours'],\n  cancel: ['cancellation', 'cancelled'], long: ['days', 'within', 'fast'], arrive: ['paid', 'due', 'within'], fly: ['rebook', 'route', 'destination'],\n  instead: ['different', 'destination', 'rebook'], another: ['rebook', 'different'], airline: ['airlines'], card: ['payment'], credit: ['voucher', 'travel'], wifi: ['fee', 'service'],\n};\nconst STOP = new Set('a an the i my me to of for and or is are be do does can could will would should what when how if in on at it you your we our with this that there get got have has am was'.split(' '));\nconst stem = (w) => w.replace(/(ations?|ation|ings?|ed|es|s)$/, '') || w;\nconst tokens = (text) => String(text).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\\s+/).filter((w) => w && !STOP.has(w));\nconst expand = (words) => [...new Set(words.flatMap((w) => [w, ...(SYNONYMS[w] ?? []), ...(SYNONYMS[stem(w)] ?? [])]).map(stem))];\n\nconst docs = chunks.map((chunk) => tokens(`${chunk.heading} ${chunk.heading} ${chunk.text}`).map(stem));\nconst avgLen = docs.reduce((sum, d) => sum + d.length, 0) / Math.max(docs.length, 1);\nconst df = {};\ndocs.forEach((d) => new Set(d).forEach((w) => { df[w] = (df[w] ?? 0) + 1; }));\nconst idf = (w) => Math.log(1 + (docs.length - (df[w] ?? 0) + 0.5) / ((df[w] ?? 0) + 0.5));\nconst k1 = 1.2, b = 0.75;\nconst q = expand(tokens(query));\n\nconst scored = chunks.map((chunk, i) => {\n  const d = docs[i];\n  const tf = {};\n  d.forEach((w) => { tf[w] = (tf[w] ?? 0) + 1; });\n  const score = q.reduce((sum, w) => sum + (tf[w] ? idf(w) * (tf[w] * (k1 + 1)) / (tf[w] + k1 * (1 - b + b * d.length / avgLen)) : 0), 0);\n  return { chunk, score };\n}).filter((row) => row.score > 0).sort((a, b) => b.score - a.score).slice(0, 3);\n\n// Meals and hotels depend on whose fault the disruption was. Staff type the cause, so an unclear one stays null.\nconst flight = $('Load flight').first().json;\nconst disrupted = ['cancelled', 'delayed'].includes(flight.status);\nconst cause = String(flight.status_reason ?? '');\nconst outside = /\\b(?:weather|\\w*storms?|snow|ice|icing|fog|winds?|hurricane|lightning|air traffic|atc|security|airport closed)\\b/i.test(cause);\nconst inside = /\\b(?:aircraft|crew|maintenance|mechanical|technical|staffing)\\b/i.test(cause);\nconst withinControl = !disrupted || outside === inside ? null : inside;\n\nreturn [{ json: {\n  ok: true,\n  query,\n  passenger_flight: flight.flight_no ? {\n    flight_no: flight.flight_no,\n    status: flight.status === 'delayed' ? `delayed ${Number(flight.delay_min) || 0} minutes` : flight.status,\n    reason: cause || null,\n    within_northstar_control: withinControl,\n  } : null,\n  found: scored.length > 0,\n  passages: scored.map(({ chunk, score }) => ({\n    citation: `${chunk.doc_title}, ${chunk.section}: ${chunk.heading}`,\n    text: chunk.text,\n    url: chunk.url || null,\n    score: Math.round(score * 100) / 100,\n  })),\n  instructions: scored.length\n    ? 'Answer only from these passages, in plain words, and name the source in brackets, e.g. [Northstar Conditions §6.2] or [US DOT refund rule]. If they do not answer the question, say so and offer the airline team. Meals and hotels depend on passenger_flight: if within_northstar_control is false, say that the cause (name it) is outside Northstar\\'s control, so that voucher or room does not apply here. If it is null, say the airline team decides.'\n    : 'No policy passage matched. Say you do not have a policy answer for that and offer the airline team.',\n} }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "When called by the assistant": {
+      "main": [
+        [
+          {
+            "node": "Load policy chunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load policy chunks": {
+      "main": [
+        [
+          {
+            "node": "Load booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load booking": {
+      "main": [
+        [
+          {
+            "node": "Load flight",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load flight": {
+      "main": [
+        [
+          {
+            "node": "Search policy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "zcPpjR7oMpwql6Mg"
+  }
+}

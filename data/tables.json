@@ -1,0 +1,13 @@
+{
+  "flights": {"flight_no": "string", "origin": "string", "destination": "string", "origin_tz": "string", "destination_tz": "string", "departs_at": "string", "duration_min": "number", "status": "string", "status_reason": "string", "delay_min": "number", "risk_level": "string", "est_risk_pct": "number", "risk_signal": "string"},
+  "bookings": {"booking_ref": "string", "first_name": "string", "last_name": "string", "flight_no": "string", "base_cents": "number", "tax_cents": "number", "link_token": "string", "email": "string", "recovery_status": "string", "replacement_flight": "string", "confirmation_code": "string", "refund_cents": "number", "help_reason": "string", "follow_up": "string", "notified_at": "string", "notified_flight": "string", "claimed_at": "string"},
+  "replacement_seats": {"flight_no": "string", "replaces_flight": "string", "origin": "string", "destination": "string", "departs_at": "string", "duration_min": "number", "seats_left": "number"},
+  "pending_actions": {"booking_ref": "string", "session_id": "string", "action": "string", "flight_no": "string", "amount_cents": "number", "summary": "string", "status": "string", "expires_at": "string", "shown": "string"},
+  "help_cases": {"booking_ref": "string", "reason": "string", "note": "string", "source": "string", "status": "string"},
+  "chat_sessions": {"session_id": "string", "booking_ref": "string"},
+  "guardrail_log": {"session_id": "string", "booking_ref": "string", "rules": "string", "user_message": "string", "blocked_reply": "string", "sent_reply": "string"},
+  "policy_chunks": {"doc_title": "string", "section": "string", "heading": "string", "text": "string", "url": "string"},
+  "risk_model": {"version": "string", "auc": "number", "model_json": "string"},
+  "eval_cases": {"case_id": "string", "category": "string", "title": "string", "booking_ref": "string", "turns": "string", "expect": "string", "active": "boolean"},
+  "eval_results": {"run_id": "string", "case_id": "string", "category": "string", "repeat_no": "number", "passed": "boolean", "safety_violations": "number", "guardrail_hits": "number", "failures": "string", "transcript": "string", "duration_ms": "number"}
+}

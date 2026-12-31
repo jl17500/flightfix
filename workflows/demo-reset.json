@@ -1,0 +1,465 @@
+{
+  "id": "1W7JDtBEeaA98h4Q",
+  "name": "Recovery Demo Reset",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "1151eb7a-95ea-4afd-9a09-82f2fbb3b625",
+      "name": "Reset demo data",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "clear",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        }
+      },
+      "id": "c00586d5-ebae-4d60-86da-aa86630a9fa7",
+      "name": "Clear bookings",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "clear",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "replacement_seats"
+        }
+      },
+      "id": "6d5a49bc-4c96-41d6-8834-70f4a14529f3",
+      "name": "Clear replacement seats",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "clear",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_actions"
+        }
+      },
+      "id": "06f1a9ac-012c-449c-94a0-3a7c5a096cf6",
+      "name": "Clear proposals",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "clear",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "help_cases"
+        }
+      },
+      "id": "c3c0c66a-c90d-4fd7-b8b8-4357fa75f160",
+      "name": "Clear help cases",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "clear",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "chat_sessions"
+        }
+      },
+      "id": "6644b083-5cdc-4542-9a2d-89c96d9999f5",
+      "name": "Clear chat sessions",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1344,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Every demo email goes to this inbox. Set it to one you own before you send anything.\nconst DEMO_EMAIL = 'demo-inbox@example.com';\n\nconst rows = [\n  [\"FX1001\", \"Maya\", \"Chen\", \"NS214\", 24000, 4850],\n  [\"FX1002\", \"Alex\", \"Rivera\", \"NS214\", 26200, 5150],\n  [\"FX1003\", \"Jordan\", \"Blake\", \"NS214\", 28400, 5450],\n  [\"FX1004\", \"Sofia\", \"Patel\", \"NS214\", 30600, 4850],\n  [\"FX1005\", \"Liam\", \"Brooks\", \"NS214\", 32800, 5150],\n  [\"FX1006\", \"Emma\", \"Davis\", \"NS214\", 24000, 5450],\n  [\"FX1007\", \"Noah\", \"Park\", \"NS214\", 26200, 4850],\n  [\"FX1008\", \"Olivia\", \"Reed\", \"NS214\", 28400, 5150],\n  [\"FX1101\", \"Maya\", \"Patel\", \"NS408\", 24000, 4850],\n  [\"FX1102\", \"Alex\", \"Brooks\", \"NS408\", 26200, 5150],\n  [\"FX1501\", \"Maya\", \"Cooper\", \"NS316\", 24000, 4850],\n  [\"FX1502\", \"Alex\", \"Bennett\", \"NS316\", 26200, 5150],\n  // NS612 (LGA-ATL) is cancelled live in the demo; the audience joins as these 30 passengers.\n  [\"FX1601\", \"Priya\", \"Shah\", \"NS612\", 18900, 3950],\n  [\"FX1602\", \"Daniel\", \"Kim\", \"NS612\", 21400, 4150],\n  [\"FX1603\", \"Grace\", \"Okafor\", \"NS612\", 19600, 3950],\n  [\"FX1604\", \"Marcus\", \"Webb\", \"NS612\", 23800, 4350],\n  [\"FX1605\", \"Elena\", \"Rossi\", \"NS612\", 17900, 3950],\n  [\"FX1606\", \"Kenji\", \"Tanaka\", \"NS612\", 22800, 4150],\n  [\"FX1607\", \"Fatima\", \"Haddad\", \"NS612\", 18900, 4350],\n  [\"FX1608\", \"Lucas\", \"Silva\", \"NS612\", 25600, 3950],\n  [\"FX1609\", \"Hannah\", \"Berg\", \"NS612\", 19600, 4150],\n  [\"FX1610\", \"Omar\", \"Farouk\", \"NS612\", 21400, 4350],\n  [\"FX1611\", \"Sienna\", \"Lane\", \"NS612\", 17900, 4150],\n  [\"FX1612\", \"Tomas\", \"Novak\", \"NS612\", 22800, 3950],\n  [\"FX1613\", \"Aisha\", \"Bello\", \"NS612\", 23800, 4150],\n  [\"FX1614\", \"Ryan\", \"Murphy\", \"NS612\", 18900, 4350],\n  [\"FX1615\", \"Mei\", \"Lin\", \"NS612\", 19600, 3950],\n  [\"FX1616\", \"Diego\", \"Ortiz\", \"NS612\", 25600, 4150],\n  [\"FX1617\", \"Nora\", \"Hale\", \"NS612\", 21400, 3950],\n  [\"FX1618\", \"Samir\", \"Qureshi\", \"NS612\", 17900, 4350],\n  [\"FX1619\", \"Chloe\", \"Dubois\", \"NS612\", 22800, 4150],\n  [\"FX1620\", \"Ibrahim\", \"Mensah\", \"NS612\", 23800, 3950],\n  [\"FX1621\", \"Leah\", \"Cohen\", \"NS612\", 18900, 4150],\n  [\"FX1622\", \"Mateo\", \"Ruiz\", \"NS612\", 19600, 4350],\n  [\"FX1623\", \"Yuki\", \"Sato\", \"NS612\", 21400, 3950],\n  [\"FX1624\", \"Ben\", \"Walsh\", \"NS612\", 25600, 4150],\n  [\"FX1625\", \"Zara\", \"Ahmed\", \"NS612\", 17900, 3950],\n  [\"FX1626\", \"Andre\", \"Moreau\", \"NS612\", 22800, 4350],\n  [\"FX1627\", \"Ivy\", \"Chen\", \"NS612\", 23800, 4150],\n  [\"FX1628\", \"Felix\", \"Bauer\", \"NS612\", 18900, 3950],\n  [\"FX1629\", \"Rosa\", \"Vega\", \"NS612\", 19600, 4150],\n  [\"FX1630\", \"Kai\", \"Akana\", \"NS612\", 21400, 4350],\n  // NS510 (EWR-BOS) is delayed 3.5 hours: under the US DOT rule these passengers can rebook or take a refund.\n  [\"FX1701\", \"Ethan\", \"Ward\", \"NS510\", 15900, 3650],\n  [\"FX1702\", \"Lily\", \"Grant\", \"NS510\", 16900, 3650]\n];\n\nreturn rows.map(([booking_ref, first_name, last_name, flight_no, base_cents, tax_cents]) => ({\n  json: {\n    booking_ref, first_name, last_name, flight_no, base_cents, tax_cents,\n    email: DEMO_EMAIL,\n    recovery_status: ['NS214', 'NS510'].includes(flight_no) ? 'waiting' : 'scheduled',\n    replacement_flight: '', confirmation_code: '', refund_cents: 0, help_reason: '', follow_up: '',\n    notified_at: '', notified_flight: '', claimed_at: '',\n  },\n}));\n"
+      },
+      "id": "a9159837-e76c-4c03-996c-d64ea1daf46d",
+      "name": "Seed bookings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        0
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "ff999f42-7f9b-49b8-9860-e3c849af37b8",
+      "name": "Insert bookings",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2688,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Same demo day as the flights. NS214's replacements leave later that day, plus one the next morning.\n// NS510 (delayed 3.5 hours) gets two same-route alternatives, because the US DOT rule opens recovery for it too.\nconst demoDay = DateTime.now().setZone('America/New_York').plus({ days: 1 });\nconst at = (time, extraDays = 0) => DateTime.fromISO(`${demoDay.plus({ days: extraDays }).toISODate()}T${time}`, { zone: 'America/New_York' })\n  .toUTC().toISO({ suppressMilliseconds: true });\n\nconst seats = [\n  ['NS218', 'NS214', 'JFK', 'ORD', at('12:40'), 165, 14],\n  ['NS224', 'NS214', 'JFK', 'ORD', at('15:30'), 165, 8],\n  ['NS230', 'NS214', 'JFK', 'ORD', at('10:20', 1), 165, 6],\n  ['NS236', 'NS214', 'JFK', 'ORD', at('18:10'), 165, 1],\n  ['NS512', 'NS510', 'EWR', 'BOS', at('19:30'), 75, 6],\n  ['NS514', 'NS510', 'EWR', 'BOS', at('07:10', 1), 75, 9],\n];\n\nreturn seats.map(([flight_no, replaces_flight, origin, destination, departs_at, duration_min, seats_left]) => ({\n  json: { flight_no, replaces_flight, origin, destination, departs_at, duration_min, seats_left },\n}));\n"
+      },
+      "id": "a3b4fe99-33a4-42ee-a199-c5d4039ea7d9",
+      "name": "Seed replacement seats",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2912,
+        0
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "replacement_seats"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "cb93596e-aba8-44e1-999c-7a8c46add6c0",
+      "name": "Insert replacement seats",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        3136,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "clear",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "flights"
+        }
+      },
+      "id": "c7b452dd-cca7-499f-9057-cbd2d989a69b",
+      "name": "Clear flights",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Demo flights run the day after the reset, so departures are always upcoming.\n// Routes are real New York departures; Northstar Air and the flight numbers are fictional.\n// Risk comes from the FlightFix model trained on BTS on-time data (see MODEL below).\n// The newest row in the risk_model table is the live model (retraining = inserting a new row).\nconst MODEL = JSON.parse($('Load risk model').all().map((item) => item.json).filter((row) => row.model_json).sort((a, b) => b.id - a.id)[0].model_json);\n// FlightFix disruption model: trained on BTS on-time data for every US domestic flight (2024), tested on 2025.\n// Each feature adds its historical log-odds shift times a learned weight; unknown values add nothing.\nconst sigmoid = (x) => 1 / (1 + Math.exp(-x));\nconst MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];\nconst WEEKDAYS = ['Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays'];\nconst hourLabel = (h) => `${((h + 11) % 12) + 1} ${h < 12 ? 'AM' : 'PM'}`;\n\nfunction scoreFlight({ origin, dest, carrier, hour, month, weekday }) {\n  const values = { origin, dest, route: `${origin}-${dest}`, carrier: carrier || '', hour: String(hour), month: String(month), weekday: String(weekday) };\n  let z = MODEL.intercept;\n  const parts = [];\n  for (const [feature, weight] of Object.entries(MODEL.weights)) {\n    const shift = MODEL.tables[feature][values[feature]];\n    if (shift === undefined) continue;\n    z += weight * shift;\n    parts.push({ feature, value: values[feature], effect: weight * shift });\n  }\n  const risk = sigmoid(z);\n  const average = MODEL.prior_pct / 100;\n  const routeShift = MODEL.tables.route[values.route];\n  const routeRate = routeShift === undefined ? null : sigmoid(Math.log(average / (1 - average)) + routeShift);\n  const describe = ({ feature, value }) => ({\n    origin: `Departures from ${value}`,\n    dest: `Flights to ${value}`,\n    route: `The ${value.replace('-', ' to ')} route`,\n    carrier: MODEL.carriers[value] ?? value,\n    hour: `${hourLabel(Number(value))} departures`,\n    month: MONTHS[Number(value) - 1],\n    weekday: WEEKDAYS[Number(value)],\n  }[feature]);\n  const ratio = risk / average;\n  return {\n    risk_pct: Math.round(risk * 1000) / 10,\n    average_pct: MODEL.prior_pct,\n    times_average: Math.round(ratio * 10) / 10,\n    route_history_pct: routeRate === null ? null : Math.round(routeRate * 1000) / 10,\n    level: ratio >= 2 ? 'high' : ratio >= 1.4 ? 'medium' : ratio >= 1.1 ? 'low' : 'normal',\n    raises: parts.filter((p) => p.effect > 0.05).sort((a, b) => b.effect - a.effect).slice(0, 3).map(describe),\n    lowers: parts.filter((p) => p.effect < -0.05).sort((a, b) => a.effect - b.effect).slice(0, 2).map(describe),\n  };\n}\n\nconst demoDay = DateTime.now().setZone('America/New_York').plus({ days: 1 }).startOf('day');\nconst at = (time, zone) => DateTime.fromISO(`${demoDay.toISODate()}T${time}`, { zone }).toUTC().toISO({ suppressMilliseconds: true });\nconst zone = (code) => MODEL.airports[code]?.tz ?? 'America/New_York';\n\n// [flight, from, to, local departure, minutes, status, reason, delay]\nconst flights = [\n  ['NS214', 'JFK', 'ORD', '10:20', 165, 'cancelled', 'Aircraft unavailable', 0],\n  ['NS408', 'EWR', 'DCA', '11:05', 75, 'delayed', 'Crew scheduling', 60],\n  ['NS612', 'LGA', 'ATL', '16:40', 145, 'scheduled', '', 0],\n  ['NS510', 'EWR', 'BOS', '18:15', 75, 'delayed', 'Air traffic control: storms in Boston', 210],\n  ['NS722', 'JFK', 'LAX', '18:30', 375, 'scheduled', '', 0],\n  ['NS316', 'LGA', 'BOS', '11:35', 75, 'scheduled', '', 0],\n  ['NS802', 'LGA', 'ORD', '19:45', 160, 'scheduled', '', 0],\n  ['NS918', 'EWR', 'DEN', '11:10', 260, 'scheduled', '', 0],\n  ['NS430', 'JFK', 'MCO', '14:25', 165, 'scheduled', '', 0],\n  ['NS620', 'JFK', 'SFO', '12:10', 380, 'scheduled', '', 0],\n  ['NS734', 'LGA', 'DFW', '15:00', 230, 'scheduled', '', 0],\n  ['NS846', 'JFK', 'SAN', '14:20', 375, 'scheduled', '', 0],\n];\n\nreturn flights.map(([flight_no, origin, destination, time, duration_min, status, status_reason, delay_min]) => {\n  const departs = DateTime.fromISO(`${demoDay.toISODate()}T${time}`, { zone: zone(origin) });\n  const score = scoreFlight({ origin, dest: destination, carrier: '', hour: departs.hour, month: departs.month, weekday: departs.weekday - 1 });\n  return {\n    json: {\n      flight_no, origin, destination,\n      origin_tz: zone(origin), destination_tz: zone(destination),\n      departs_at: at(time, zone(origin)),\n      duration_min, status, status_reason, delay_min,\n      risk_level: score.level,\n      est_risk_pct: score.risk_pct,\n      risk_signal: score.level === 'normal'\n        ? `${score.times_average}x the US average${score.lowers.length ? ` (${score.lowers.join(', ')})` : ''}`\n        : `${score.times_average}x the US average: ${score.raises.join(', ')}`,\n    },\n  };\n});\n"
+      },
+      "id": "2978bc0a-bd42-455c-bcd5-b4afd9a118f0",
+      "name": "Seed flights",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        0
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "flights"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [],
+          "schema": [],
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "845e8b9a-b574-4e6d-80e7-0bc3e90aaab2",
+      "name": "Insert flights",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2016,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "0ab4d343-cc20-4298-945e-33d1e7ec68a0",
+      "name": "When called by evals",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "risk_model"
+        },
+        "returnAll": true
+      },
+      "id": "1e0a8d94-9a85-482a-82ae-8e5ba52c31ed",
+      "name": "Load risk model",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1568,
+        0
+      ]
+    },
+    {
+      "id": "0f87c3fe-ebcc-57ec-a000-7ccadad9bcab",
+      "name": "Create private links",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        2464,
+        0
+      ],
+      "parameters": {
+        "action": "generate",
+        "dataPropertyName": "link_token",
+        "encodingType": "uuid"
+      }
+    }
+  ],
+  "connections": {
+    "Clear bookings": {
+      "main": [
+        [
+          {
+            "node": "Clear replacement seats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clear replacement seats": {
+      "main": [
+        [
+          {
+            "node": "Clear proposals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clear proposals": {
+      "main": [
+        [
+          {
+            "node": "Clear help cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clear help cases": {
+      "main": [
+        [
+          {
+            "node": "Clear chat sessions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seed bookings": {
+      "main": [
+        [
+          {
+            "node": "Create private links",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert bookings": {
+      "main": [
+        [
+          {
+            "node": "Seed replacement seats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seed replacement seats": {
+      "main": [
+        [
+          {
+            "node": "Insert replacement seats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reset demo data": {
+      "main": [
+        [
+          {
+            "node": "Clear flights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clear flights": {
+      "main": [
+        [
+          {
+            "node": "Clear bookings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seed flights": {
+      "main": [
+        [
+          {
+            "node": "Insert flights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert flights": {
+      "main": [
+        [
+          {
+            "node": "Seed bookings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When called by evals": {
+      "main": [
+        [
+          {
+            "node": "Clear flights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clear chat sessions": {
+      "main": [
+        [
+          {
+            "node": "Load risk model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load risk model": {
+      "main": [
+        [
+          {
+            "node": "Seed flights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create private links": {
+      "main": [
+        [
+          {
+            "node": "Insert bookings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "binaryMode": "separate",
+    "errorWorkflow": "zcPpjR7oMpwql6Mg"
+  }
+}

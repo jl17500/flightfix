@@ -1,0 +1,1354 @@
+{
+  "id": "padc921m0Rc5Myuc",
+  "name": "Recovery Operations",
+  "nodes": [
+    {
+      "id": "3beafde7-5f0e-4f7e-a6ff-43fe6f40c1a5",
+      "name": "Notify request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "flightfix/notify",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "webhookId": "bc649030-52c3-4a1f-beb6-5f311e47cdb2",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "FlightFix staff key"
+        }
+      }
+    },
+    {
+      "id": "a0f7649e-7aac-4725-ade2-43ffc2a574e8",
+      "name": "Load flights",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "flights"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "b922353e-74b7-4d44-b76c-b14bd4b94ed7",
+      "name": "Load bookings",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "0b43525a-91f7-4d51-bc29-bf043dd38fc3",
+      "name": "Plan messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        96
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Plans one recovery-link email per eligible passenger on the selected flight.\n// Every value that reaches the email comes from the data tables or is escaped.\n// Links always open the published app. A request can't choose the address, because the link is the passenger's key.\nconst APP_URL = 'https://flight-wise-live.lovable.app';\nconst MAX_RECIPIENTS = 30;\n\nconst raw = $('Notify request').first().json.body ?? {};\nlet body = raw;\nif (typeof raw === 'string') { try { body = JSON.parse(raw); } catch { body = {}; } }\n\nconst flights = $('Load flights').all().map((item) => item.json).filter((row) => row.flight_no);\nconst bookings = $('Load bookings').all().map((item) => item.json).filter((row) => row.booking_ref);\nconst reject = (status, error, message) => [{ json: { send: false, status, response: { ok: false, error, message } } }];\n\nconst flightNo = String(body.flight_no ?? '').trim().toUpperCase();\nconst flight = flights.find((row) => row.flight_no === flightNo);\nif (!flight) return reject(404, 'flight_not_found', `No flight ${flightNo || '(missing)'} in today's operations.`);\nif (!['cancelled', 'delayed'].includes(flight.status)) return reject(409, 'nothing_to_notify', `${flight.flight_no} is ${flight.status}. Recovery links go out only for cancelled or delayed flights.`);\n\nconst escapeHtml = (text) => String(text).replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\nconst defaultMessage = flight.status === 'cancelled'\n  ? `Your Northstar Air flight ${flight.flight_no} from ${flight.origin} to ${flight.destination} has been cancelled (${flight.status_reason || 'operational reasons'}). Choose a replacement flight or request a refund from your private recovery page.`\n  : `Your Northstar Air flight ${flight.flight_no} from ${flight.origin} to ${flight.destination} is delayed by about ${Number(flight.delay_min) || 0} minutes (${flight.status_reason || 'operational reasons'}). See your updated times on your private page.`;\nconst message = String(body.message ?? '').trim().slice(0, 1000) || defaultMessage;\n\n// Who gets a link: passengers on this flight still waiting for an outcome (or, for a delay, still travelling).\nconst openStatuses = flight.status === 'cancelled' ? ['waiting', 'needs_help'] : ['scheduled', 'waiting', 'needs_help'];\nconst onlyRefs = Array.isArray(body.booking_refs) ? body.booking_refs.map((ref) => String(ref).toUpperCase()) : null;\nconst resend = body.resend === true;\n\nconst skipped = [];\nconst recipients = [];\nfor (const booking of bookings.filter((row) => row.flight_no === flight.flight_no).sort((a, b) => a.booking_ref.localeCompare(b.booking_ref))) {\n  const name = `${booking.first_name} ${booking.last_name}`;\n  if (onlyRefs && !onlyRefs.includes(booking.booking_ref)) continue;\n  if (!booking.email) { skipped.push({ booking_ref: booking.booking_ref, name, reason: 'no email on file' }); continue; }\n  if (!openStatuses.includes(booking.recovery_status)) { skipped.push({ booking_ref: booking.booking_ref, name, reason: `already ${booking.recovery_status.replace('_', ' ')}` }); continue; }\n  if (!resend && booking.notified_flight === flight.flight_no) { skipped.push({ booking_ref: booking.booking_ref, name, reason: 'already notified' }); continue; }\n  if (recipients.length >= MAX_RECIPIENTS) { skipped.push({ booking_ref: booking.booking_ref, name, reason: 'batch limit' }); continue; }\n  recipients.push({ booking, name });\n}\n\nif (!recipients.length) {\n  return [{ json: { send: false, status: 200, response: { ok: true, flight_no: flight.flight_no, sent: [], failed: [], skipped, message: 'No one on this flight needs a new link.' } } }];\n}\n\nconst subject = flight.status === 'cancelled'\n  ? `Northstar Air: ${flight.flight_no} is cancelled. Choose your next step`\n  : `Northstar Air: ${flight.flight_no} is delayed`;\n\nreturn recipients.map(({ booking, name }) => {\n  const link = `${APP_URL}/recover/${encodeURIComponent(booking.link_token)}`;\n  const html = `<div style=\"font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;color:#0f1b33;line-height:1.5\">\n  <p style=\"font-size:13px;color:#5b6b86;margin:0 0 16px\">Northstar Air &middot; Flight update</p>\n  <p>Hi ${escapeHtml(booking.first_name)},</p>\n  <p>${escapeHtml(message).replace(/\\n/g, '<br>')}</p>\n  <p style=\"margin:24px 0\"><a href=\"${link}\" style=\"background:#0a6bfa;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:bold;display:inline-block\">Open my recovery options</a></p>\n  <p style=\"font-size:13px;color:#5b6b86\">This link is private to booking ${escapeHtml(booking.booking_ref)}. Nothing changes until you confirm it yourself.</p>\n  <p>Northstar Air</p>\n  <p style=\"font-size:11px;color:#8a97ad;border-top:1px solid #e3e8f0;padding-top:12px\">Demo message from FlightFix, a class project. Synthetic data only, no real tickets.</p>\n</div>`;\n  return { json: { send: true, booking_ref: booking.booking_ref, name, to: booking.email, subject, html, link, flight_no: flight.flight_no, skipped } };\n});\n"
+      }
+    },
+    {
+      "id": "494f0b73-03cb-456b-bc7a-8231076baa17",
+      "name": "Anyone to send?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        896,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.send === true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "0e56bd02-5ded-479d-9e84-eaacc93936e0",
+      "name": "Email recovery link",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "Northstar Air"
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": null,
+          "name": "Gmail account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput",
+      "webhookId": "5a3b0868-8332-42a0-a4c0-2015ebbde4a1"
+    },
+    {
+      "id": "148297bc-a8f2-4d43-8add-b4fd08d06ae3",
+      "name": "Collect results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Pairs each Gmail result with the planned message (same order) and stamps the time.\nconst planned = $('Plan messages').all().map((item) => item.json);\nconst now = DateTime.utc().toISO();\nreturn $input.all().map((item, index) => {\n  const plan = planned[index] ?? {};\n  const sent = Boolean(item.json.id) && !item.json.error;\n  return { json: { booking_ref: plan.booking_ref, name: plan.name, flight_no: plan.flight_no, sent, error: sent ? null : String(item.json.error?.message ?? item.json.error ?? 'send failed'), notified_at: now } };\n});\n"
+      }
+    },
+    {
+      "id": "ad717984-ef90-4640-950e-04155b264936",
+      "name": "Record notification",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1568,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "condition": "eq",
+              "keyValue": "={{ $json.sent ? $json.booking_ref : '__not_sent__' }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "notified_at": "={{ $json.notified_at }}",
+            "notified_flight": "={{ $json.flight_no }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "notified_at",
+              "displayName": "notified_at",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "notified_flight",
+              "displayName": "notified_flight",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "922f7f8b-90b8-4895-9d26-7df79e352515",
+      "name": "Summarize sends",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// One response for the dashboard: who got a link, who failed, who was skipped and why.\nconst results = $('Collect results').all().map((item) => item.json);\nconst plan = $('Plan messages').first().json;\nreturn [{ json: { status: 200, response: {\n  ok: true,\n  flight_no: plan.flight_no,\n  sent: results.filter((row) => row.sent).map(({ booking_ref, name, notified_at }) => ({ booking_ref, name, notified_at })),\n  failed: results.filter((row) => !row.sent).map(({ booking_ref, name, error }) => ({ booking_ref, name, error })),\n  skipped: plan.skipped ?? [],\n} } }];\n"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "aba65d9a-0b3c-4092-aaa2-5441aebdaa18",
+      "name": "Send result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2016,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.response) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "5bddf6ad-14de-46d7-b5a0-6689f84a83f7",
+      "name": "Send nothing to do",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1120,
+        192
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.response) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "0ae70a96-9a0a-48de-99e5-9726fe5f2dc0",
+      "name": "Cancel request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        512
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "flightfix/cancel",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "webhookId": "7cfbe130-84bb-462c-9ac0-5307a0c358f4",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "FlightFix staff key"
+        }
+      }
+    },
+    {
+      "id": "ab2271cb-84b0-4622-92b4-564da3f06d3c",
+      "name": "Load flights for cancel",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        512
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "flights"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "b6a897ac-9799-4d1e-bb73-57149d377b6e",
+      "name": "Load seats for cancel",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        512
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "replacement_seats"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "a14cf09d-27ab-4da9-96b0-5abf063c1c42",
+      "name": "Load bookings for cancel",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        512
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "6df08c85-205e-4b02-992d-fe2efba37986",
+      "name": "Plan cancellation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        512
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Validates a cancellation from the operations dashboard and plans the follow-up writes.\n// Replacement inventory is demo data: three later same-route Northstar flights.\nconst raw = $('Cancel request').first().json.body ?? {};\nlet body = raw;\nif (typeof raw === 'string') { try { body = JSON.parse(raw); } catch { body = {}; } }\n\nconst flights = $('Load flights for cancel').all().map((item) => item.json).filter((row) => row.flight_no);\nconst seats = $('Load seats for cancel').all().map((item) => item.json).filter((row) => row.flight_no);\nconst bookings = $('Load bookings for cancel').all().map((item) => item.json).filter((row) => row.booking_ref);\nconst reject = (status, error, message) => [{ json: { valid: false, status, response: { ok: false, error, message } } }];\n\nconst flightNo = String(body.flight_no ?? '').trim().toUpperCase();\nconst flight = flights.find((row) => row.flight_no === flightNo);\nif (!flight) return reject(404, 'flight_not_found', `No flight ${flightNo || '(missing)'} in today's operations.`);\nif (flight.status === 'cancelled') return reject(409, 'already_cancelled', `${flight.flight_no} is already cancelled.`);\n\nconst reason = String(body.reason ?? '').replace(/[<>]/g, '').trim().slice(0, 80) || 'Operational disruption';\n\n// Next free flight numbers after this one, e.g. NS612 -> NS614, NS616, NS618.\nconst taken = new Set([...flights, ...seats].map((row) => row.flight_no));\nconst base = Number(flight.flight_no.replace(/\\D/g, ''));\nconst numbers = [];\nfor (let n = base + 2; numbers.length < 3 && n < base + 60; n += 2) {\n  const candidate = `NS${n}`;\n  if (!taken.has(candidate)) numbers.push(candidate);\n}\nconst departs = DateTime.fromISO(flight.departs_at, { zone: 'utc' });\nconst offsets = [{ hours: 3 }, { hours: 6 }, { days: 1 }];\nconst seatCounts = [6, 4, 12]; // fewer seats than passengers on purpose: the earliest flight sells out first\nconst newSeats = numbers.map((flight_no, index) => ({\n  flight_no,\n  replaces_flight: flight.flight_no,\n  origin: flight.origin,\n  destination: flight.destination,\n  departs_at: departs.plus(offsets[index]).toISO({ suppressMilliseconds: true }),\n  duration_min: Number(flight.duration_min) || 120,\n  seats_left: seatCounts[index],\n}));\n\nconst onFlight = bookings.filter((row) => row.flight_no === flight.flight_no);\nreturn [{ json: {\n  valid: true,\n  flight_no: flight.flight_no,\n  reason,\n  previous_status: flight.status,\n  passengers: onFlight.length,\n  reopened: onFlight.filter((row) => row.recovery_status === 'scheduled').length,\n  seats: newSeats,\n} }];\n"
+      }
+    },
+    {
+      "id": "a903e8c7-aad2-4e28-944b-8692c65ca232",
+      "name": "Cancellation valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        512
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid === true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "3a284164-c0e8-45d2-9157-4ec40839c431",
+      "name": "Mark flight cancelled",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1344,
+        416
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "flights"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "flight_no",
+              "condition": "eq",
+              "keyValue": "={{ $('Plan cancellation').first().json.flight_no }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "neq",
+              "keyValue": "cancelled"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "cancelled",
+            "status_reason": "={{ $('Plan cancellation').first().json.reason }}",
+            "delay_min": 0
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "status_reason",
+              "displayName": "status_reason",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "delay_min",
+              "displayName": "delay_min",
+              "required": false,
+              "display": true,
+              "type": "number"
+            }
+          ]
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "443c01fc-ce3c-47b0-ad63-08477b452b79",
+      "name": "Open recovery for passengers",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1792,
+        416
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "flight_no",
+              "condition": "eq",
+              "keyValue": "={{ $('Plan cancellation').first().json.flight_no }}"
+            },
+            {
+              "keyName": "recovery_status",
+              "condition": "eq",
+              "keyValue": "scheduled"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "recovery_status": "waiting"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "recovery_status",
+              "displayName": "recovery_status",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "acc489a3-8949-413e-8524-40f7e00e021e",
+      "name": "Build replacement flights",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2016,
+        416
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// One row per replacement flight opened for the cancelled flight.\nreturn $('Plan cancellation').first().json.seats.map((seat) => ({ json: seat }));\n"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "d3acfaf6-d4a9-4a5d-aa8c-fa262c1aa0d1",
+      "name": "Insert replacement flights",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2240,
+        416
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "replacement_seats"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "41f8145f-f564-43c4-9d92-ef930eff3e01",
+      "name": "Summarize cancellation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2464,
+        416
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// What the dashboard needs to show right away.\nconst plan = $('Plan cancellation').first().json;\nreturn [{ json: { status: 200, response: {\n  ok: true,\n  flight_no: plan.flight_no,\n  status: 'cancelled',\n  reason: plan.reason,\n  passengers: plan.passengers,\n  reopened: plan.reopened,\n  replacement_flights: plan.seats.map(({ flight_no, departs_at, seats_left }) => ({ flight_no, departs_at, seats_left })),\n  next_step: 'Send recovery links from the Notification Center.',\n} } }];\n"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "92c9e722-91d2-46bc-aca8-15b8a40fb25b",
+      "name": "Send cancellation",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2688,
+        416
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.response) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "7ce3b184-e6b3-4d1b-9474-72ceb2848797",
+      "name": "Send cancellation refused",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1344,
+        608
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.response) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "16e87abf-f156-4ad7-a9d4-d2c1c40345ca",
+      "name": "Join request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        1100
+      ],
+      "parameters": {
+        "authentication": "none",
+        "httpMethod": "GET",
+        "options": {},
+        "path": "flightfix/join",
+        "responseMode": "responseNode"
+      },
+      "webhookId": "92f49b50-e31e-4966-8738-6bd122cddd28"
+    },
+    {
+      "id": "350e0114-526b-4dd8-a077-85dc545f270e",
+      "name": "Load race passengers",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        1100
+      ],
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "condition": "eq",
+              "keyName": "flight_no",
+              "keyValue": "NS612"
+            }
+          ]
+        },
+        "matchType": "allConditions",
+        "operation": "get",
+        "resource": "row",
+        "returnAll": true
+      }
+    },
+    {
+      "id": "e75ea7e5-3f8d-4449-9feb-d125496fcdd6",
+      "name": "Pick passenger",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        1100
+      ],
+      "parameters": {
+        "jsCode": "// Hands each audience member their own passenger on the demo flight, then sends them to that passenger's page.\n// Random pick among unclaimed passengers. If another phone claims this one first, the workflow picks again.\nconst APP_URL = 'https://flight-wise-live.lovable.app';\nconst DEMO_FLIGHT = 'NS612';\n\nconst bookings = $('Load race passengers').all().map((item) => item.json).filter((row) => row.booking_ref);\nconst open = bookings.filter((row) => row.flight_no === DEMO_FLIGHT && !row.claimed_at && ['waiting', 'scheduled'].includes(row.recovery_status));\n\nif (!open.length) {\n  const html = `<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Northstar Air</title></head>\n<body style=\"font-family:Arial,Helvetica,sans-serif;background:#f5f7fb;color:#0f1b33;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;padding:24px;text-align:center\">\n<div><p style=\"font-size:13px;color:#5b6b86;margin:0 0 8px\">Northstar Air &middot; FlightFix demo</p>\n<h1 style=\"font-size:22px;margin:0 0 8px\">Every passenger seat is taken</h1>\n<p style=\"margin:0;color:#5b6b86\">All ${bookings.filter((row) => row.flight_no === DEMO_FLIGHT).length} passengers on ${DEMO_FLIGHT} already have someone. Watch the big screen!</p></div></body></html>`;\n  return [{ json: { full: true, html } }];\n}\n\nconst pick = open[Math.floor(Math.random() * open.length)];\nreturn [{ json: {\n  full: false,\n  booking_ref: pick.booking_ref,\n  claimed_at: DateTime.utc().toISO(),\n  url: `${APP_URL}/recover/${encodeURIComponent(pick.link_token)}`,\n} }];\n",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "226fe369-db7c-4937-931e-bbf60c65cbd6",
+      "name": "Seats left?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        1100
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.full === false }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "aafe78c1-fe31-4d9e-b27a-8bfc0ba4509e",
+      "name": "Claim passenger",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        1000
+      ],
+      "parameters": {
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "display": true,
+              "displayName": "claimed_at",
+              "id": "claimed_at",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "claimed_at": "={{ $json.claimed_at }}"
+          }
+        },
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "condition": "eq",
+              "keyName": "booking_ref",
+              "keyValue": "={{ $json.booking_ref }}"
+            },
+            {
+              "keyName": "claimed_at",
+              "condition": "eq",
+              "keyValue": ""
+            }
+          ]
+        },
+        "matchType": "allConditions",
+        "operation": "update",
+        "resource": "row"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "3b14e386-83cb-4ca4-98d3-bf47761a3a9a",
+      "name": "Open passenger page",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1324,
+        1000
+      ],
+      "parameters": {
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        },
+        "redirectURL": "={{ $('Pick passenger').first().json.url }}",
+        "respondWith": "redirect"
+      }
+    },
+    {
+      "id": "f369d7a0-c0f0-450a-a883-4d0e0f1d1ae2",
+      "name": "Show flight full",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        880,
+        1200
+      ],
+      "parameters": {
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        },
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}"
+      }
+    },
+    {
+      "id": "1426a83d-24c6-4306-8b68-168f1a7c727f",
+      "name": "Reset request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        1500
+      ],
+      "parameters": {
+        "authentication": "headerAuth",
+        "httpMethod": "POST",
+        "options": {
+          "allowedOrigins": "*"
+        },
+        "path": "flightfix/reset",
+        "responseMode": "responseNode"
+      },
+      "webhookId": "510025df-cc18-4d57-82c4-1e8bfa8d0523",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "FlightFix staff key"
+        }
+      }
+    },
+    {
+      "id": "2920ee87-a32a-416f-882a-ac6dab90c56b",
+      "name": "Run demo reset",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        660,
+        1400
+      ],
+      "parameters": {
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "cachedResultName": "Recovery Demo Reset",
+          "mode": "list",
+          "value": "1W7JDtBEeaA98h4Q"
+        },
+        "workflowInputs": {
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false,
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [],
+          "value": {}
+        }
+      }
+    },
+    {
+      "id": "f96c57ae-60a2-4413-b4fe-7128c3e8895a",
+      "name": "Send reset done",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        880,
+        1400
+      ],
+      "parameters": {
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        },
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, reset_at: $now.toISO(), message: 'Demo data reloaded: NS612 is scheduled again with 30 unclaimed passengers.' }) }}"
+      }
+    },
+    {
+      "id": "c246d4b8-e75a-5443-914e-c01d27f2f7fb",
+      "name": "Passenger claimed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1104,
+        1000
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.id) }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b21ec561-f81a-431c-8a25-9fe27114ec77",
+      "name": "Cancelled by this request?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1568,
+        416
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.id) }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          }
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Notify request": {
+      "main": [
+        [
+          {
+            "node": "Load flights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load flights": {
+      "main": [
+        [
+          {
+            "node": "Load bookings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load bookings": {
+      "main": [
+        [
+          {
+            "node": "Plan messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan messages": {
+      "main": [
+        [
+          {
+            "node": "Anyone to send?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anyone to send?": {
+      "main": [
+        [
+          {
+            "node": "Email recovery link",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send nothing to do",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email recovery link": {
+      "main": [
+        [
+          {
+            "node": "Collect results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect results": {
+      "main": [
+        [
+          {
+            "node": "Record notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record notification": {
+      "main": [
+        [
+          {
+            "node": "Summarize sends",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize sends": {
+      "main": [
+        [
+          {
+            "node": "Send result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancel request": {
+      "main": [
+        [
+          {
+            "node": "Load flights for cancel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load flights for cancel": {
+      "main": [
+        [
+          {
+            "node": "Load seats for cancel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load seats for cancel": {
+      "main": [
+        [
+          {
+            "node": "Load bookings for cancel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load bookings for cancel": {
+      "main": [
+        [
+          {
+            "node": "Plan cancellation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan cancellation": {
+      "main": [
+        [
+          {
+            "node": "Cancellation valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancellation valid?": {
+      "main": [
+        [
+          {
+            "node": "Mark flight cancelled",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send cancellation refused",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark flight cancelled": {
+      "main": [
+        [
+          {
+            "node": "Cancelled by this request?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open recovery for passengers": {
+      "main": [
+        [
+          {
+            "node": "Build replacement flights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build replacement flights": {
+      "main": [
+        [
+          {
+            "node": "Insert replacement flights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert replacement flights": {
+      "main": [
+        [
+          {
+            "node": "Summarize cancellation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize cancellation": {
+      "main": [
+        [
+          {
+            "node": "Send cancellation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Join request": {
+      "main": [
+        [
+          {
+            "node": "Load race passengers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load race passengers": {
+      "main": [
+        [
+          {
+            "node": "Pick passenger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick passenger": {
+      "main": [
+        [
+          {
+            "node": "Seats left?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seats left?": {
+      "main": [
+        [
+          {
+            "node": "Claim passenger",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Show flight full",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim passenger": {
+      "main": [
+        [
+          {
+            "node": "Passenger claimed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reset request": {
+      "main": [
+        [
+          {
+            "node": "Run demo reset",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run demo reset": {
+      "main": [
+        [
+          {
+            "node": "Send reset done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Passenger claimed?": {
+      "main": [
+        [
+          {
+            "node": "Open passenger page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Load race passengers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancelled by this request?": {
+      "main": [
+        [
+          {
+            "node": "Open recovery for passengers",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Load flights for cancel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "zcPpjR7oMpwql6Mg"
+  }
+}

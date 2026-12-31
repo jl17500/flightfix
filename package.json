@@ -1,0 +1,17 @@
+{
+  "name": "flightfix",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node scripts/sync.mjs check && node --test tests/*.test.mjs",
+    "extract": "node scripts/sync.mjs extract",
+    "build": "node scripts/sync.mjs build",
+    "score": "node scripts/score.mjs"
+  },
+  "devDependencies": {
+    "luxon": "3.7.2"
+  }
+}

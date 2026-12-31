@@ -1,0 +1,1649 @@
+{
+  "id": "m6rxsBKehVwQUb09",
+  "name": "Recovery Backend",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "action"
+            },
+            {
+              "name": "booking_ref"
+            },
+            {
+              "name": "flight_no"
+            },
+            {
+              "name": "arrive_before"
+            },
+            {
+              "name": "arrive_after"
+            },
+            {
+              "name": "depart_before"
+            },
+            {
+              "name": "depart_after"
+            },
+            {
+              "name": "reason"
+            },
+            {
+              "name": "note"
+            },
+            {
+              "name": "session_id"
+            }
+          ]
+        }
+      },
+      "id": "da1070f3-f38f-463e-a5d8-017d3d7370d4",
+      "name": "When called by the assistant",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "keyValue": "={{ $json.booking_ref }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "f786a8cb-33ad-4bca-abaf-51c9d84473e0",
+      "name": "Load booking",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        288,
+        416
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "flights"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "flight_no",
+              "keyValue": "={{ $('Load booking').first().json.flight_no ?? '' }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "58bc4e2e-6630-4547-a085-cc4646f6e361",
+      "name": "Load flight",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        512,
+        416
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "replacement_seats"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "replaces_flight",
+              "keyValue": "={{ $('Load booking').first().json.flight_no ?? '' }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "2805aca8-f061-427a-a4b1-e7ef0f79c66e",
+      "name": "Load replacement seats",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        736,
+        416
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_actions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "keyValue": "={{ $('When called by the assistant').first().json.booking_ref }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "open"
+            },
+            {
+              "keyName": "session_id",
+              "keyValue": "={{ $('When called by the assistant').first().json.session_id }}"
+            },
+            {
+              "keyName": "shown",
+              "keyValue": "yes"
+            }
+          ]
+        },
+        "limit": 1,
+        "orderBy": true
+      },
+      "id": "84cdd540-d44a-45da-b47a-64c5a5f2d8a7",
+      "name": "Load open proposal",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        416
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const request = $('When called by the assistant').first().json;\nconst booking = $('Load booking').first().json;\nconst flight = $('Load flight').first().json;\nconst seats = $('Load replacement seats').all().map((item) => item.json).filter((row) => row.flight_no);\nconst proposal = $('Load open proposal').first().json;\n\nconst PROPOSAL_TTL_MINUTES = 10;\nconst MAX_OPTIONS = 5;\nconst FINAL_STATUSES = ['rebooked', 'refund_pending'];\n\nconst money = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;\nconst toLocal = (iso, zone) => DateTime.fromISO(iso, { zone: 'utc' }).setZone(zone);\nconst timeLabel = (dt) => dt.toFormat('h:mm a ZZZZ');\nconst dateLabel = (dt) => dt.toFormat('ccc, LLL d');\nconst minutesOfDay = (dt) => dt.hour * 60 + dt.minute;\n\nconst respond = (kind, response, extra = {}) => [{ json: { kind, response, ...extra } }];\nconst refuse = (error, message) => respond('reply', { ok: false, error, message });\n\nif (!booking.booking_ref) {\n  return refuse('booking_not_found', 'No booking is linked to this conversation.');\n}\nif (!flight.flight_no) {\n  return refuse('flight_not_found', `Flight ${booking.flight_no} could not be found.`);\n}\n\nconst originZone = flight.origin_tz;\nconst destinationZone = flight.destination_tz;\nconst departure = toLocal(flight.departs_at, originZone);\nconst arrival = toLocal(flight.departs_at, destinationZone).plus({ minutes: flight.duration_min });\nconst travelDay = departure.toISODate();\nconst hasOutcome = FINAL_STATUSES.includes(booking.recovery_status);\nconst refundCents = Number(booking.base_cents) + Number(booking.tax_cents);\n\n// US DOT refund rule (in force since Oct 28, 2024): a full refund is owed when the airline cancels the flight\n// or a domestic flight is delayed 3+ hours (6+ international), and the passenger does not take a replacement.\nconst SIGNIFICANT_DELAY_MIN = 180;\nconst delayMin = flight.status === 'delayed' ? Number(flight.delay_min) || 0 : 0;\nconst disruption = flight.status === 'cancelled' ? 'cancelled' : delayMin >= SIGNIFICANT_DELAY_MIN ? 'significant_delay' : null;\nconst refundBasis = disruption === 'cancelled'\n  ? 'US DOT rule: the airline cancelled the flight'\n  : disruption ? `US DOT rule: a domestic delay of 3+ hours (${delayMin} minutes)` : null;\nconst REFUND_TIMING = 'It goes back to the original form of payment, normally within 7 business days for card purchases.';\n\nfunction describeOutcome() {\n  if (booking.recovery_status === 'rebooked') {\n    return { type: 'rebooked', flight_no: booking.replacement_flight, confirmation_code: booking.confirmation_code };\n  }\n  if (booking.recovery_status === 'refund_pending') {\n    return { type: 'refund_requested', amount: money(booking.refund_cents), paid: false };\n  }\n  return null;\n}\n\nfunction describeSeat(seat) {\n  const leaves = toLocal(seat.departs_at, originZone);\n  const lands = toLocal(seat.departs_at, destinationZone).plus({ minutes: seat.duration_min });\n  return {\n    flight_no: seat.flight_no,\n    date: dateLabel(leaves),\n    departs: `${seat.origin} ${timeLabel(leaves)}`,\n    arrives: `${seat.destination} ${timeLabel(lands)}`,\n    same_day: leaves.toISODate() === travelDay,\n    seats_left: seat.seats_left,\n    nonstop: true,\n    _arrival: lands,\n    _departure: leaves,\n  };\n}\n\nfunction parseClock(value) {\n  const text = String(value ?? '').trim().toLowerCase();\n  if (!text) return null;\n  const match = text.match(/^(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?$/);\n  if (!match) return undefined;\n  let hour = Number(match[1]);\n  const minute = Number(match[2] ?? 0);\n  if (match[3] === 'pm' && hour < 12) hour += 12;\n  if (match[3] === 'am' && hour === 12) hour = 0;\n  if (hour > 23 || minute > 59) return undefined;\n  return hour * 60 + minute;\n}\n\nfunction withinLimit(moment, limit, direction) {\n  if (limit === null) return true;\n  const day = moment.toISODate();\n  if (direction === 'before') return day < travelDay || (day === travelDay && minutesOfDay(moment) <= limit);\n  return day > travelDay || (day === travelDay && minutesOfDay(moment) >= limit);\n}\n\nconst hasLeft = (seat) => DateTime.fromISO(seat.departs_at) <= DateTime.utc();\n\nfunction openOptions(limits = {}) {\n  return seats\n    .filter((seat) => Number(seat.seats_left) > 0 && !hasLeft(seat) && seat.origin === flight.origin && seat.destination === flight.destination)\n    .map(describeSeat)\n    .filter((option) =>\n      withinLimit(option._arrival, limits.arrive_before ?? null, 'before') &&\n      withinLimit(option._arrival, limits.arrive_after ?? null, 'after') &&\n      withinLimit(option._departure, limits.depart_before ?? null, 'before') &&\n      withinLimit(option._departure, limits.depart_after ?? null, 'after'))\n    .sort((a, b) => a._arrival.toMillis() - b._arrival.toMillis());\n}\n\nconst publicOption = ({ _arrival, _departure, ...option }) => option;\n\nconst isDelayed = flight.status === 'delayed';\nconst delayMinutes = Number(flight.delay_min) || 0;\n\nconst flightView = {\n  flight_no: flight.flight_no,\n  route: `${flight.origin} to ${flight.destination}`,\n  status: flight.status,\n  reason: flight.status_reason || null,\n  date: dateLabel(departure),\n  scheduled_departure: `${flight.origin} ${timeLabel(departure)}`,\n  scheduled_arrival: `${flight.destination} ${timeLabel(arrival)}`,\n  delay_minutes: isDelayed ? delayMinutes : 0,\n  new_departure: isDelayed ? `${flight.origin} ${timeLabel(departure.plus({ minutes: delayMinutes }))}` : null,\n  new_arrival: isDelayed ? `${flight.destination} ${timeLabel(arrival.plus({ minutes: delayMinutes }))}` : null,\n};\n\nconst recoveryClosed = () => {\n  if (!disruption) {\n    const status = flight.status === 'delayed' ? `delayed ${delayMin} minutes` : flight.status;\n    return refuse('flight_not_cancelled', `Flight ${flight.flight_no} is ${status}. Under US DOT rules, replacement flights and a refund open once the flight is cancelled or a domestic delay reaches 3 hours.`);\n  }\n  if (hasOutcome) {\n    return refuse('outcome_already_recorded', 'This booking already has a recorded outcome. Changes must be reviewed by the airline team.');\n  }\n  return null;\n};\n\nconst emailTo = (subject, lines) => (booking.email\n  ? { email: booking.email, subject, body: [`Hi ${booking.first_name},`, '', ...lines, '', 'Northstar Air'].join('\\n') }\n  : null);\n\nconst expiresAt = () => DateTime.utc().plus({ minutes: PROPOSAL_TTL_MINUTES }).toISO();\n\nswitch (request.action) {\n  case 'get_booking':\n    return respond('reply', {\n      ok: true,\n      booking_ref: booking.booking_ref,\n      first_name: booking.first_name,\n      flight_no: booking.flight_no,\n      // Without this the assistant once filled the gap itself and called a cancelled flight \"scheduled normally\".\n      flight: flightView,\n      replacement_and_refund_open: Boolean(disruption) && !hasOutcome,\n      recovery_status: booking.recovery_status,\n      outcome: describeOutcome(),\n      open_help_request: booking.help_reason || booking.follow_up || null,\n    });\n\n  case 'get_flight_status':\n    return respond('reply', { ok: true, flight: flightView });\n\n  case 'search_alternatives': {\n    const blocked = recoveryClosed();\n    if (blocked) return blocked;\n    const limits = {\n      arrive_before: parseClock(request.arrive_before),\n      arrive_after: parseClock(request.arrive_after),\n      depart_before: parseClock(request.depart_before),\n      depart_after: parseClock(request.depart_after),\n    };\n    if (Object.values(limits).includes(undefined)) {\n      return refuse('invalid_time', 'Time limits must be local times such as 15:00 or 3:00 PM.');\n    }\n    const all = openOptions();\n    const matches = openOptions(limits);\n    const notListed = Math.max(0, matches.length - MAX_OPTIONS);\n    return respond('reply', {\n      ok: true,\n      options: matches.slice(0, MAX_OPTIONS).map(publicOption),\n      matching_count: matches.length,\n      not_listed: notListed,\n      open_count: all.length,\n      earliest_open: all.length ? publicOption(all[0]) : null,\n      note: `Times are local to each airport. Options are ranked by earliest arrival.${notListed ? ` ${notListed} more match but are not listed: say so, and search again with time limits before telling the passenger that a flight doesn't exist.` : ''}`,\n    });\n  }\n\n  case 'recovery_page': {\n    // Everything the passenger's recovery page shows, from the same rules the assistant uses.\n    const open = Boolean(disruption) && !hasOutcome;\n    const outcome = describeOutcome();\n    if (outcome?.type === 'rebooked') {\n      const seat = seats.find((row) => row.flight_no === booking.replacement_flight);\n      if (seat) {\n        const { date, departs, arrives } = describeSeat(seat);\n        Object.assign(outcome, { date, departs, arrives });\n      }\n    }\n    return respond('reply', {\n      ok: true,\n      passenger: { first_name: booking.first_name, last_name: booking.last_name, booking_ref: booking.booking_ref },\n      recovery_status: booking.recovery_status,\n      outcome,\n      help_request: booking.help_reason || booking.follow_up || null,\n      flight: flightView,\n      options: open ? openOptions().slice(0, MAX_OPTIONS).map(publicOption) : [],\n      refund: open ? { base_fare: money(booking.base_cents), taxes_and_fees: money(booking.tax_cents), total: money(refundCents), rule: refundBasis, timing: REFUND_TIMING } : null,\n      // Changes whenever the demo data is reloaded, so the page can drop a chat that belongs to old data.\n      data_version: booking.createdAt ?? null,\n    });\n  }\n\n  case 'get_refund_quote':\n    return respond('reply', {\n      ok: true,\n      eligible: Boolean(disruption) && !hasOutcome,\n      rule: refundBasis ?? 'Under US DOT rules a refund is owed only after a cancellation or a domestic delay of 3+ hours.',\n      base_fare: money(booking.base_cents),\n      taxes_and_fees: money(booking.tax_cents),\n      total: money(refundCents),\n      note: `Owed only if the passenger does not fly: taking a replacement flight, or the delayed flight, gives it up. ${REFUND_TIMING} In this demo no money moves.`,\n    });\n\n  case 'stage_booking': {\n    const blocked = recoveryClosed();\n    if (blocked) return blocked;\n    const wanted = String(request.flight_no ?? '').trim().toUpperCase();\n    const option = openOptions().find((candidate) => candidate.flight_no === wanted);\n    if (!option) {\n      return refuse('option_unavailable', `${wanted || 'That flight'} is not an open replacement option for this booking. Search alternatives again.`);\n    }\n    const summary = `Replace ${flight.flight_no} with ${option.flight_no} on ${option.date}: departs ${option.departs}, arrives ${option.arrives}. Nonstop, economy, no extra charge.`;\n    return respond('stage', {\n      ok: true,\n      staged: true,\n      summary,\n      next_step: 'Show this summary and ask the passenger to reply YES to confirm or NO to keep looking. Nothing is booked yet.',\n    }, {\n      proposal: { booking_ref: booking.booking_ref, session_id: request.session_id, action: 'book', flight_no: option.flight_no, amount_cents: 0, summary, status: 'open', expires_at: expiresAt() },\n    });\n  }\n\n  case 'stage_refund': {\n    const blocked = recoveryClosed();\n    if (blocked) return blocked;\n    const summary = `Refund owed under US DOT rules for unused ticket ${booking.booking_ref}: base fare ${money(booking.base_cents)} plus taxes and fees ${money(booking.tax_cents)}, total ${money(refundCents)}, back to your original form of payment. This replaces a new flight. It is a request, pending processing: no money has moved yet.`;\n    return respond('stage', {\n      ok: true,\n      staged: true,\n      summary,\n      next_step: 'Show this summary and ask the passenger to reply YES to submit the request or NO to keep their options open. Nothing is submitted yet.',\n    }, {\n      proposal: { booking_ref: booking.booking_ref, session_id: request.session_id, action: 'refund', flight_no: '', amount_cents: refundCents, summary, status: 'open', expires_at: expiresAt() },\n    });\n  }\n\n  case 'create_help_case': {\n    const reason = String(request.reason ?? '').trim().slice(0, 120) || 'Passenger asked for help';\n    const note = String(request.note ?? '').trim().slice(0, 500);\n    const asFollowUp = hasOutcome || !disruption;\n    return respond('case', {\n      ok: true,\n      case_opened: true,\n      reason,\n      next_step: 'Tell the passenger the airline team will contact them using the details on the booking.',\n    }, {\n      helpCase: { booking_ref: booking.booking_ref, reason, note, source: 'assistant', status: 'open' },\n      bookingUpdate: asFollowUp\n        ? { recovery_status: booking.recovery_status, help_reason: booking.help_reason, follow_up: reason }\n        : { recovery_status: 'needs_help', help_reason: reason, follow_up: booking.follow_up },\n    });\n  }\n\n  case 'commit': {\n    if (!proposal.id) {\n      return refuse('nothing_to_confirm', 'There is nothing waiting for confirmation, so nothing was changed.');\n    }\n    if (DateTime.fromISO(proposal.expires_at) < DateTime.utc()) {\n      return refuse('proposal_expired', 'That selection expired, so nothing was changed. Please choose again.');\n    }\n    const blocked = recoveryClosed();\n    if (blocked) return blocked;\n\n    if (proposal.action === 'book') {\n      const seat = seats.find((row) => row.flight_no === proposal.flight_no) ?? {};\n      if (seat.flight_no && hasLeft(seat)) {\n        return refuse('flight_departed', `${proposal.flight_no} has already left, so nothing was booked. Ask me what's still available.`);\n      }\n      const option = seat.flight_no ? describeSeat(seat) : null;\n      const confirmationCode = `NX${Math.random().toString(36).slice(2, 8).toUpperCase()}`;\n      return respond('commit', {\n        ok: true,\n        message: `Confirmed. You're booked on ${proposal.flight_no}, ${option?.date}: departs ${option?.departs}, arrives ${option?.arrives}. Your confirmation code is ${confirmationCode}. ${flight.status === 'cancelled' ? 'Your original flight stays cancelled' : `Your seat on delayed flight ${flight.flight_no} is released`}, and no refund was requested.`,\n        notify: emailTo(\n          `Your new flight ${proposal.flight_no} is confirmed (${booking.booking_ref})`,\n          [\n            `Your replacement flight is confirmed.`,\n            '',\n            `Booking: ${booking.booking_ref}`,\n            `New flight: ${proposal.flight_no}, ${option?.date}`,\n            `Departs: ${option?.departs}`,\n            `Arrives: ${option?.arrives}`,\n            `Confirmation code: ${confirmationCode}`,\n            '',\n            flight.status === 'cancelled' ? `Your original flight ${flight.flight_no} remains cancelled. No refund was requested.` : `Your seat on delayed flight ${flight.flight_no} is released. No refund was requested.`,\n          ],\n        ),\n      }, {\n        plan: {\n          action: 'book',\n          proposal_id: proposal.id,\n          seat_id: seat.id ?? 0,\n          bookingUpdate: { recovery_status: 'rebooked', replacement_flight: proposal.flight_no, confirmation_code: confirmationCode, refund_cents: 0, help_reason: '' },\n        },\n        soldOut: {\n          ok: false,\n          error: 'sold_out',\n          message: `Sorry, the last seat on ${proposal.flight_no} was taken before your confirmation came through. Nothing was booked and your ticket is unchanged. I've flagged your booking for our team. Ask me for your options to see what's still open, or request a refund instead.`,\n        },\n      });\n    }\n\n    return respond('commit', {\n      ok: true,\n      message: `Your refund request for ${money(proposal.amount_cents)} is submitted under US DOT rules. ${REFUND_TIMING.replace('It goes', 'It will go')} It's pending processing: no money has been paid yet, and no replacement flight was booked.`,\n      notify: emailTo(\n        `We received your refund request (${booking.booking_ref})`,\n        [\n          `We received your refund request for the unused ticket on ${disruption === 'cancelled' ? 'cancelled' : 'significantly delayed'} flight ${flight.flight_no}. Under US DOT rules this refund is owed in full.`,\n          '',\n          `Booking: ${booking.booking_ref}`,\n          `Requested amount: ${money(proposal.amount_cents)}`,\n          `Status: pending processing`,\n          '',\n          `No money has been paid yet. ${REFUND_TIMING} No replacement flight was booked.`,\n        ],\n      ),\n    }, {\n      plan: {\n        action: 'refund',\n        proposal_id: proposal.id,\n        bookingUpdate: { recovery_status: 'refund_pending', replacement_flight: '', confirmation_code: '', refund_cents: Number(proposal.amount_cents), help_reason: '' },\n      },\n    });\n  }\n\n  default:\n    return refuse('unknown_action', `Unsupported action: ${request.action}`);\n}\n"
+      },
+      "id": "ef3038f5-3292-46c8-b11e-0a9d0a387691",
+      "name": "Apply recovery rules",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.kind }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "reply"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reply"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.kind }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "stage"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "stage"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.kind }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "case"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "case"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.kind }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "commit"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "commit"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2c1c3c0e-f72e-4db5-be3e-23bc69a6cfa9",
+      "name": "Route by result",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        976,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify($('Apply recovery rules').first().json.response) }}",
+        "options": {}
+      },
+      "id": "677711a6-04d4-4457-95c1-99ef50483233",
+      "name": "Return result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        3376,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_actions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "keyValue": "={{ $('When called by the assistant').first().json.booking_ref }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "open"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "replaced"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c03f1c21-0db9-4099-a5fb-6c375be69392",
+      "name": "Retire earlier proposals",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2384,
+        944
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_actions"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "booking_ref": "={{ $('Apply recovery rules').first().json.proposal.booking_ref }}",
+            "action": "={{ $('Apply recovery rules').first().json.proposal.action }}",
+            "flight_no": "={{ $('Apply recovery rules').first().json.proposal.flight_no }}",
+            "amount_cents": "={{ $('Apply recovery rules').first().json.proposal.amount_cents }}",
+            "summary": "={{ $('Apply recovery rules').first().json.proposal.summary }}",
+            "status": "={{ $('Apply recovery rules').first().json.proposal.status }}",
+            "expires_at": "={{ $('Apply recovery rules').first().json.proposal.expires_at }}",
+            "session_id": "={{ $('Apply recovery rules').first().json.proposal.session_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "booking_ref",
+              "displayName": "booking_ref",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "flight_no",
+              "displayName": "flight_no",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "amount_cents",
+              "displayName": "amount_cents",
+              "required": false,
+              "display": true,
+              "type": "number"
+            },
+            {
+              "id": "summary",
+              "displayName": "summary",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "expires_at",
+              "displayName": "expires_at",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "87164fe3-74aa-4b6d-b952-108781d09065",
+      "name": "Save proposal",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2608,
+        944
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "help_cases"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "booking_ref": "={{ $('Apply recovery rules').first().json.helpCase.booking_ref }}",
+            "reason": "={{ $('Apply recovery rules').first().json.helpCase.reason }}",
+            "note": "={{ $('Apply recovery rules').first().json.helpCase.note }}",
+            "source": "={{ $('Apply recovery rules').first().json.helpCase.source }}",
+            "status": "={{ $('Apply recovery rules').first().json.helpCase.status }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "booking_ref",
+              "displayName": "booking_ref",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "source",
+              "displayName": "source",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "4cdc64ed-0f9e-445f-8f8d-bba3322fb077",
+      "name": "Open help case",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2384,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "keyValue": "={{ $('When called by the assistant').first().json.booking_ref }}"
+            },
+            {
+              "keyName": "recovery_status",
+              "condition": "eq",
+              "keyValue": "={{ $('Load booking').first().json.recovery_status }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "recovery_status": "={{ $('Apply recovery rules').first().json.bookingUpdate.recovery_status }}",
+            "help_reason": "={{ $('Apply recovery rules').first().json.bookingUpdate.help_reason }}",
+            "follow_up": "={{ $('Apply recovery rules').first().json.bookingUpdate.follow_up }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "recovery_status",
+              "displayName": "recovery_status",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "help_reason",
+              "displayName": "help_reason",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "follow_up",
+              "displayName": "follow_up",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8498974a-4491-42ac-b82c-c0eded5ba6db",
+      "name": "Update booking for help case",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2608,
+        0
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_actions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyValue": "={{ $('Apply recovery rules').first().json.plan.proposal_id }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "open"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "confirmed"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "86bc8199-50d9-4730-abe0-98d9a225b616",
+      "name": "Claim proposal",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        352
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.id) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8ce88db5-4126-4e49-9532-1d565c89e05b",
+      "name": "Proposal claimed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1424,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Apply recovery rules').first().json.plan.action === 'book' }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "520dcef2-7451-4605-be63-7bf20ba3471d",
+      "name": "Rebooking?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1648,
+        256
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "replacement_seats"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyValue": "={{ $json.id }}"
+            },
+            {
+              "keyName": "seats_left",
+              "keyValue": "={{ $json.seats_left }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "seats_left": "={{ $json.seats_left - 1 }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "seats_left",
+              "displayName": "seats_left",
+              "required": false,
+              "display": true,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "50a02445-9eaa-435f-826e-3573dbe74212",
+      "name": "Reserve seat",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2320,
+        224
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.id) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c27138e1-cb53-4e3c-9e44-0e1dcd9137eb",
+      "name": "Seat reserved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2544,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "keyValue": "={{ $('When called by the assistant').first().json.booking_ref }}"
+            },
+            {
+              "keyName": "recovery_status",
+              "condition": "neq",
+              "keyValue": "rebooked"
+            },
+            {
+              "keyName": "recovery_status",
+              "condition": "neq",
+              "keyValue": "refund_pending"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "recovery_status": "={{ $('Apply recovery rules').first().json.plan.bookingUpdate.recovery_status }}",
+            "replacement_flight": "={{ $('Apply recovery rules').first().json.plan.bookingUpdate.replacement_flight }}",
+            "confirmation_code": "={{ $('Apply recovery rules').first().json.plan.bookingUpdate.confirmation_code }}",
+            "refund_cents": "={{ $('Apply recovery rules').first().json.plan.bookingUpdate.refund_cents }}",
+            "help_reason": "={{ $('Apply recovery rules').first().json.plan.bookingUpdate.help_reason }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "recovery_status",
+              "displayName": "recovery_status",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "replacement_flight",
+              "displayName": "replacement_flight",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "confirmation_code",
+              "displayName": "confirmation_code",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "refund_cents",
+              "displayName": "refund_cents",
+              "required": false,
+              "display": true,
+              "type": "number"
+            },
+            {
+              "id": "help_reason",
+              "displayName": "help_reason",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e93ded18-a0d7-43e9-94a2-1b111abccde1",
+      "name": "Record rebooking",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2928,
+        160
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "keyValue": "={{ $('When called by the assistant').first().json.booking_ref }}"
+            },
+            {
+              "keyName": "recovery_status",
+              "condition": "neq",
+              "keyValue": "rebooked"
+            },
+            {
+              "keyName": "recovery_status",
+              "condition": "neq",
+              "keyValue": "refund_pending"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "recovery_status": "needs_help",
+            "help_reason": "Selected replacement flight sold out"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "recovery_status",
+              "displayName": "recovery_status",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "help_reason",
+              "displayName": "help_reason",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "01a0e2eb-8896-4550-a77b-35a448ac07c4",
+      "name": "Flag sold-out selection",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2928,
+        352
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify($('Apply recovery rules').first().json.soldOut) }}",
+        "options": {}
+      },
+      "id": "a9a63110-f772-4e61-b0a2-941060f810a0",
+      "name": "Return sold out",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        3152,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "keyValue": "={{ $('When called by the assistant').first().json.booking_ref }}"
+            },
+            {
+              "keyName": "recovery_status",
+              "condition": "neq",
+              "keyValue": "rebooked"
+            },
+            {
+              "keyName": "recovery_status",
+              "condition": "neq",
+              "keyValue": "refund_pending"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "recovery_status": "={{ $('Apply recovery rules').first().json.plan.bookingUpdate.recovery_status }}",
+            "replacement_flight": "={{ $('Apply recovery rules').first().json.plan.bookingUpdate.replacement_flight }}",
+            "confirmation_code": "={{ $('Apply recovery rules').first().json.plan.bookingUpdate.confirmation_code }}",
+            "refund_cents": "={{ $('Apply recovery rules').first().json.plan.bookingUpdate.refund_cents }}",
+            "help_reason": "={{ $('Apply recovery rules').first().json.plan.bookingUpdate.help_reason }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "recovery_status",
+              "displayName": "recovery_status",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "replacement_flight",
+              "displayName": "replacement_flight",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "confirmation_code",
+              "displayName": "confirmation_code",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "refund_cents",
+              "displayName": "refund_cents",
+              "required": false,
+              "display": true,
+              "type": "number"
+            },
+            {
+              "id": "help_reason",
+              "displayName": "help_reason",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "110ac19a-b168-4405-8771-a9179141507b",
+      "name": "Record refund request",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2480,
+        544
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ ok: false, error: \"already_handled\", message: \"This selection was already processed, so nothing new was created.\" }) }}",
+        "options": {}
+      },
+      "id": "70ee2d0d-bf80-475e-854a-e4c2aa9c1664",
+      "name": "Return already handled",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        4048,
+        656
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.id) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "78816ccf-1f82-5bb8-9b99-83e8b0b538d4",
+      "name": "Rebooking recorded?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3152,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.id) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7dd8501f-53a7-57ba-bc8c-46f3b9bf2305",
+      "name": "Refund recorded?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2704,
+        544
+      ]
+    },
+    {
+      "id": "94df98ac-228b-5699-a193-161ca40f2dc0",
+      "name": "Read seat",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1872,
+        224
+      ],
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "replacement_seats"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyValue": "={{ $('Apply recovery rules').first().json.plan.seat_id }}"
+            }
+          ]
+        },
+        "limit": 1
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Number($json.seats_left) >= 1 }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9702acb7-7e88-5031-8aa0-f937f0510911",
+      "name": "Seats left?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2096,
+        224
+      ]
+    },
+    {
+      "id": "d1581a3a-3b80-52dc-a4c1-d1ff15d09ef0",
+      "name": "Read seat to release",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        3376,
+        336
+      ],
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "replacement_seats"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyValue": "={{ $('Apply recovery rules').first().json.plan.seat_id }}"
+            }
+          ]
+        },
+        "limit": 1
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "replacement_seats"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyValue": "={{ $json.id }}"
+            },
+            {
+              "keyName": "seats_left",
+              "keyValue": "={{ $json.seats_left }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "seats_left": "={{ $json.seats_left + 1 }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "seats_left",
+              "displayName": "seats_left",
+              "required": false,
+              "display": true,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d933a6e3-b317-55d2-ae7d-cc2a97fefa76",
+      "name": "Release seat",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        3600,
+        336
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.id) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "727fbed8-58b7-5656-904b-2a2619c14f17",
+      "name": "Seat released?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3824,
+        336
+      ]
+    }
+  ],
+  "connections": {
+    "When called by the assistant": {
+      "main": [
+        [
+          {
+            "node": "Load booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load booking": {
+      "main": [
+        [
+          {
+            "node": "Load flight",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load flight": {
+      "main": [
+        [
+          {
+            "node": "Load replacement seats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load replacement seats": {
+      "main": [
+        [
+          {
+            "node": "Load open proposal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load open proposal": {
+      "main": [
+        [
+          {
+            "node": "Apply recovery rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply recovery rules": {
+      "main": [
+        [
+          {
+            "node": "Route by result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by result": {
+      "main": [
+        [
+          {
+            "node": "Return result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Retire earlier proposals",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Open help case",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Claim proposal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retire earlier proposals": {
+      "main": [
+        [
+          {
+            "node": "Save proposal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save proposal": {
+      "main": [
+        [
+          {
+            "node": "Return result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open help case": {
+      "main": [
+        [
+          {
+            "node": "Update booking for help case",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update booking for help case": {
+      "main": [
+        [
+          {
+            "node": "Return result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim proposal": {
+      "main": [
+        [
+          {
+            "node": "Proposal claimed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Proposal claimed?": {
+      "main": [
+        [
+          {
+            "node": "Rebooking?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return already handled",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rebooking?": {
+      "main": [
+        [
+          {
+            "node": "Read seat",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record refund request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reserve seat": {
+      "main": [
+        [
+          {
+            "node": "Seat reserved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seat reserved?": {
+      "main": [
+        [
+          {
+            "node": "Record rebooking",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read seat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record rebooking": {
+      "main": [
+        [
+          {
+            "node": "Rebooking recorded?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flag sold-out selection": {
+      "main": [
+        [
+          {
+            "node": "Return sold out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record refund request": {
+      "main": [
+        [
+          {
+            "node": "Refund recorded?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read seat": {
+      "main": [
+        [
+          {
+            "node": "Seats left?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seats left?": {
+      "main": [
+        [
+          {
+            "node": "Reserve seat",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Flag sold-out selection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rebooking recorded?": {
+      "main": [
+        [
+          {
+            "node": "Return result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read seat to release",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read seat to release": {
+      "main": [
+        [
+          {
+            "node": "Release seat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Release seat": {
+      "main": [
+        [
+          {
+            "node": "Seat released?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seat released?": {
+      "main": [
+        [
+          {
+            "node": "Return already handled",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read seat to release",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Refund recorded?": {
+      "main": [
+        [
+          {
+            "node": "Return result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return already handled",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "binaryMode": "separate",
+    "errorWorkflow": "zcPpjR7oMpwql6Mg"
+  }
+}

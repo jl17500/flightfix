@@ -1,0 +1,320 @@
+{
+  "id": "Rf7kQ2mXb9LcT4Ya",
+  "name": "Recovery Automatic Refunds",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "bba11b40-e694-404a-b24a-cb8bb48f8102",
+      "name": "Every 15 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "flights"
+        },
+        "returnAll": true
+      },
+      "id": "c793b29e-2d80-467b-a1e8-ace9b4bffc79",
+      "name": "Load flights",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "replacement_seats"
+        },
+        "returnAll": true
+      },
+      "id": "d9fbd9ea-d0ff-4f33-9c8f-c3538aebeef5",
+      "name": "Load replacement seats",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "returnAll": true
+      },
+      "id": "c8b6454f-a08f-4e7d-a0b1-6afe71873663",
+      "name": "Load bookings",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// 14 CFR 260.6(a)(2)(iii): a refund is due when the passenger never answers and the replacement flight leaves without them.\n// Delayed flights are skipped: the tables don't say who boarded.\nconst flights = $('Load flights').all().map((item) => item.json);\nconst seats = $('Load replacement seats').all().map((item) => item.json);\nconst bookings = $('Load bookings').all().map((item) => item.json);\nconst now = DateTime.utc();\nconst time = (iso) => DateTime.fromISO(iso, { zone: 'utc' });\n\nconst due = new Map();\nfor (const flight of flights.filter((row) => row.status === 'cancelled')) {\n  // Never before the original departure: until then, a cancellation may still be adding replacements.\n  const departures = [flight, ...seats.filter((row) => row.replaces_flight === flight.flight_no)].map((row) => time(row.departs_at));\n  if (DateTime.max(...departures) <= now) due.set(flight.flight_no, flight);\n}\n\nreturn bookings\n  .filter((row) => due.has(row.flight_no) && !['rebooked', 'refund_pending'].includes(row.recovery_status))\n  .map((row) => ({\n    json: {\n      booking_ref: row.booking_ref,\n      status_seen: row.recovery_status, // recorded only if nothing changed since this read; otherwise the next run looks again\n      refund_cents: Number(row.base_cents) + Number(row.tax_cents),\n      follow_up: row.follow_up || row.help_reason || '', // an open request for a person stays open\n    },\n  }));\n"
+      },
+      "id": "2a48b60d-d841-4527-a83b-80a545775998",
+      "name": "Find refunds due",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "keyValue": "={{ $json.booking_ref }}"
+            },
+            {
+              "keyName": "recovery_status",
+              "keyValue": "={{ $json.status_seen }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "recovery_status": "refund_pending",
+            "refund_cents": "={{ $json.refund_cents }}",
+            "help_reason": "",
+            "follow_up": "={{ $json.follow_up }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "recovery_status",
+              "displayName": "recovery_status",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "refund_cents",
+              "displayName": "refund_cents",
+              "required": false,
+              "display": true,
+              "type": "number"
+            },
+            {
+              "id": "help_reason",
+              "displayName": "help_reason",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "follow_up",
+              "displayName": "follow_up",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d73bdba2-3d94-4e7e-971a-f712b8597e97",
+      "name": "Record refund",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.email) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "84593c7d-247e-4694-88ac-26976859ac8e",
+      "name": "Email on file?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1344,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.email }}",
+        "subject": "=Your refund for cancelled flight {{ $json.flight_no }} ({{ $json.booking_ref }})",
+        "emailType": "text",
+        "message": "=Hi {{ $json.first_name }},\n\nFlight {{ $json.flight_no }} was cancelled, and the last replacement flight has now left. You hadn't picked one, so we recorded your refund for you. You don't need to do anything.\n\nBooking: {{ $json.booking_ref }}\nAmount: ${{ ($json.refund_cents / 100).toFixed(2) }} (your full fare, taxes and fees)\nStatus: pending processing\n\nNo money has been paid yet. It goes back to the original form of payment, normally within 7 business days for card purchases.\n\nNorthstar Air",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "Northstar Air"
+        }
+      },
+      "id": "369cad04-1d14-418b-9fe7-977e0ab8177f",
+      "name": "Email passenger",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1568,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "webhookId": "e60bcacf-9e86-4b0c-8a78-fe8e2b8e08b6",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": null,
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every 15 minutes": {
+      "main": [
+        [
+          {
+            "node": "Load flights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load flights": {
+      "main": [
+        [
+          {
+            "node": "Load replacement seats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load replacement seats": {
+      "main": [
+        [
+          {
+            "node": "Load bookings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load bookings": {
+      "main": [
+        [
+          {
+            "node": "Find refunds due",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find refunds due": {
+      "main": [
+        [
+          {
+            "node": "Record refund",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record refund": {
+      "main": [
+        [
+          {
+            "node": "Email on file?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email on file?": {
+      "main": [
+        [
+          {
+            "node": "Email passenger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "zcPpjR7oMpwql6Mg"
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "id": "zcPpjR7oMpwql6Mg",
+  "name": "Recovery Crash Alert",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "490105c8-4a91-4b49-8813-131ae4240f73",
+      "name": "A workflow crashed",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "staff-inbox@example.com",
+        "subject": "=FlightFix crash: {{ $json.workflow.name }}",
+        "emailType": "text",
+        "message": "={{ $json.workflow.name }} stopped at \"{{ $json.execution?.lastNodeExecuted ?? 'its trigger' }}\": {{ ($json.execution ?? $json.trigger).error.message }}\n\nRun: {{ $json.execution?.url ?? 'not recorded' }}\n\nIf it stopped while confirming a passenger's choice, compare that booking with the seats left before anyone tries again.",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "FlightFix"
+        }
+      },
+      "id": "8c65afd0-739b-4b2e-b964-cad201cec928",
+      "name": "Email staff",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        224,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "webhookId": "82f4c2c5-818d-4ca4-9e50-2317451fc9de",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": null,
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "A workflow crashed": {
+      "main": [
+        [
+          {
+            "node": "Email staff",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,669 @@
+{
+  "id": "TgZ9DRqhorvshxE8",
+  "name": "Recovery Portal API",
+  "nodes": [
+    {
+      "id": "3c7c7cc8-7533-4e05-b3ad-bd767988ba36",
+      "name": "Dashboard request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "flightfix/ops",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "webhookId": "e748bf0c-98f0-4b9a-aab9-8bbab5031449",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "FlightFix staff key"
+        }
+      }
+    },
+    {
+      "id": "934b0e5e-ab8f-4316-b829-6b21a7d3c51e",
+      "name": "Load flights",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        272,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "flights"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "d505b982-3370-4955-bb17-46e966e6723b",
+      "name": "Load bookings",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        496,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "175de19e-c109-41b8-b482-12917cbabe91",
+      "name": "Load replacement seats",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "replacement_seats"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "67080086-1ebf-4a17-9ab3-f3eb0a88987b",
+      "name": "Load help cases",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        944,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "help_cases"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "26d7f2e5-04e4-4d88-b7d8-b9294fb01174",
+      "name": "Load proposals",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1168,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_actions"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "a4872f19-1093-4845-b303-0f3d46a7d142",
+      "name": "Build dashboard",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1392,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Shapes the live tables into what the operations dashboard shows. Empty tables arrive as one blank item.\nconst rows = (name) => $(name).all().map((item) => item.json).filter((row) => row.id !== undefined);\nconst flights = rows('Load flights');\nconst bookings = rows('Load bookings');\nconst seats = rows('Load replacement seats');\nconst helpCases = rows('Load help cases');\nconst proposals = rows('Load proposals');\n\nconst FINAL = ['rebooked', 'refund_pending'];\nconst money = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;\nconst local = (iso, zone) => DateTime.fromISO(iso, { zone: 'utc' }).setZone(zone);\nconst clock = (dt) => dt.toFormat('h:mm a ZZZZ');\nconst day = (dt) => dt.toFormat('ccc, LLL d');\nconst byFlight = Object.fromEntries(flights.map((f) => [f.flight_no, f]));\nconst byRef = Object.fromEntries(bookings.map((b) => [b.booking_ref, b]));\nconst nameOf = (ref) => (byRef[ref] ? `${byRef[ref].first_name} ${byRef[ref].last_name}` : ref);\n\n// Replacement flights use the time zones of the flight they replace.\nconst times = (departsAt, durationMin, flightNo) => {\n  const zones = byFlight[flightNo] ?? { origin_tz: 'UTC', destination_tz: 'UTC' };\n  const leaves = local(departsAt, zones.origin_tz);\n  const lands = local(departsAt, zones.destination_tz).plus({ minutes: durationMin });\n  return { leaves, lands };\n};\n\nfunction outcome(b) {\n  if (b.recovery_status === 'rebooked') return `${b.replacement_flight} · ${b.confirmation_code}`;\n  if (b.recovery_status === 'refund_pending') return `${money(b.refund_cents)} refund recorded, not paid`;\n  if (b.recovery_status === 'needs_help') return b.help_reason || 'Asked for help';\n  if (b.recovery_status === 'waiting') return 'No choice yet';\n  return 'Original booking';\n}\n\nconst flightList = flights.map((f) => {\n  const { leaves, lands } = times(f.departs_at, f.duration_min, f.flight_no);\n  const onFlight = bookings.filter((b) => b.flight_no === f.flight_no);\n  return {\n    flight_no: f.flight_no,\n    origin: f.origin,\n    destination: f.destination,\n    status: f.status,\n    reason: f.status_reason || null,\n    delay_minutes: Number(f.delay_min) || 0,\n    risk_level: f.risk_level || 'normal',\n    est_risk_pct: Number(f.est_risk_pct) || 0,\n    risk_signal: f.risk_signal || null,\n    date: day(leaves),\n    departs: `${f.origin} ${clock(leaves)}`,\n    arrives: `${f.destination} ${clock(lands)}`,\n    departs_at: f.departs_at,\n    passengers: onFlight.length,\n    resolved: onFlight.filter((b) => FINAL.includes(b.recovery_status)).length,\n    needs_help: onFlight.filter((b) => b.recovery_status === 'needs_help').length,\n  };\n}).sort((a, b) => b.est_risk_pct - a.est_risk_pct || a.departs_at.localeCompare(b.departs_at));\n\nconst seatList = seats.map((s) => {\n  const { leaves, lands } = times(s.departs_at, s.duration_min, s.replaces_flight);\n  return {\n    flight_no: s.flight_no,\n    replaces_flight: s.replaces_flight,\n    date: day(leaves),\n    departs: `${s.origin} ${clock(leaves)}`,\n    arrives: `${s.destination} ${clock(lands)}`,\n    departs_at: s.departs_at,\n    seats_left: Number(s.seats_left),\n  };\n}).sort((a, b) => a.departs_at.localeCompare(b.departs_at));\n\nconst passengers = bookings.map((b) => ({\n  booking_ref: b.booking_ref,\n  name: `${b.first_name} ${b.last_name}`,\n  flight_no: b.flight_no,\n  recovery_status: b.recovery_status,\n  outcome: outcome(b),\n  replacement_flight: b.replacement_flight || null,\n  confirmation_code: b.confirmation_code || null,\n  refund: b.recovery_status === 'refund_pending' ? money(b.refund_cents) : null,\n  follow_up: b.follow_up || null,\n  link_token: b.link_token,\n  notified_at: b.notified_at || null,\n  notified_flight: b.notified_flight || null,\n  claimed_at: b.claimed_at || null,\n  updated_at: b.updatedAt,\n})).sort((a, b) => a.booking_ref.localeCompare(b.booking_ref));\n\nconst helpQueue = helpCases.map((c) => ({\n  id: c.id,\n  booking_ref: c.booking_ref,\n  name: nameOf(c.booking_ref),\n  flight_no: byRef[c.booking_ref]?.flight_no ?? null,\n  reason: c.reason,\n  note: c.note || null,\n  source: c.source,\n  status: c.status,\n  opened_at: c.createdAt,\n})).sort((a, b) => b.opened_at.localeCompare(a.opened_at));\n\nconst proposalEvent = (p) => {\n  const who = nameOf(p.booking_ref);\n  // A claimed rebooking that never reached the booking lost its seat to someone else.\n  const status = p.status === 'confirmed' && p.action === 'book' && byRef[p.booking_ref]?.replacement_flight !== p.flight_no ? 'sold_out' : p.status;\n  const what = p.action === 'book' ? `rebooking on ${p.flight_no}` : `refund request for ${money(p.amount_cents)}`;\n  const titles = {\n    open: `Assistant offered ${who} a ${what}`,\n    confirmed: p.action === 'book' ? `${who} confirmed ${p.flight_no}` : `${who} requested a ${money(p.amount_cents)} refund`,\n    declined: `${who} declined the ${what}`,\n    expired: `${who}'s ${what} expired`,\n    sold_out: `${p.flight_no} sold out before ${who} confirmed`,\n  };\n  const types = { open: 'staged', confirmed: p.action === 'book' ? 'rebooked' : 'refund', declined: 'declined', expired: 'expired', sold_out: 'blocked' };\n  if (!titles[status]) return null;\n  return { time: p.updatedAt, type: types[status], title: titles[status], booking_ref: p.booking_ref, flight_no: byRef[p.booking_ref]?.flight_no ?? null };\n};\n\n// Confirmed disruptions start the timeline, so the feed shows why recovery is open.\nconst flightEvents = flights\n  .filter((f) => f.status === 'cancelled' || f.status === 'delayed')\n  .map((f) => {\n    const onFlight = bookings.filter((b) => b.flight_no === f.flight_no).length;\n    const title = f.status === 'cancelled'\n      ? `${f.flight_no} cancelled: ${f.status_reason || 'reason pending'} · recovery opened for ${onFlight} passengers`\n      : `${f.flight_no} delayed ${Number(f.delay_min) || 0} min: ${f.status_reason || 'reason pending'}`;\n    return { time: f.updatedAt, type: f.status === 'cancelled' ? 'cancel' : 'delay', title, booking_ref: null, flight_no: f.flight_no };\n  });\n\n// Recovery-link emails, grouped per flight and minute so a batch shows as one entry.\nconst notifyBatches = Object.values(bookings\n  .filter((b) => b.notified_at && b.notified_flight)\n  .reduce((acc, b) => {\n    const key = `${b.notified_flight}|${b.notified_at.slice(0, 16)}`;\n    (acc[key] ??= { time: b.notified_at, flight_no: b.notified_flight, names: [] }).names.push(`${b.first_name} ${b.last_name}`);\n    return acc;\n  }, {}))\n  .map((batch) => ({\n    time: batch.time,\n    type: 'message',\n    title: batch.names.length === 1\n      ? `Recovery link emailed to ${batch.names[0]} (${batch.flight_no})`\n      : `Recovery links emailed to ${batch.names.length} passengers on ${batch.flight_no}`,\n    booking_ref: null,\n    flight_no: batch.flight_no,\n  }));\n\nconst activity = [\n  ...flightEvents,\n  ...notifyBatches,\n  ...proposals.map(proposalEvent).filter(Boolean),\n  ...helpCases.map((c) => ({ time: c.createdAt, type: 'help', title: `${nameOf(c.booking_ref)} handed to staff: ${c.reason}`, booking_ref: c.booking_ref, flight_no: byRef[c.booking_ref]?.flight_no ?? null })),\n].sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? ''))).slice(0, 30);\n\nconst count = (status) => passengers.filter((p) => p.recovery_status === status).length;\n\nreturn [{\n  json: {\n    generated_at: DateTime.utc().toISO(),\n    // Changes whenever the demo data is reloaded.\n    data_version: bookings.reduce((oldest, b) => (!oldest || b.createdAt < oldest ? b.createdAt : oldest), null),\n    summary: {\n      passengers: passengers.length,\n      waiting: count('waiting'),\n      rebooked: count('rebooked'),\n      refund_pending: count('refund_pending'),\n      needs_help: count('needs_help'),\n      open_help_cases: helpQueue.filter((c) => c.status === 'open').length,\n      seats_left: seatList.reduce((total, s) => total + s.seats_left, 0),\n      notified: passengers.filter((p) => p.notified_at).length,\n    },\n    flights: flightList,\n    replacement_seats: seatList,\n    passengers,\n    help_cases: helpQueue,\n    activity,\n  },\n}];\n"
+      }
+    },
+    {
+      "id": "3d70f375-1e31-4a08-b38c-5a88978f4e95",
+      "name": "Send dashboard",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1616,
+        128
+      ],
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "f54525b0-75c3-467d-a1ed-9e2c08d0a862",
+      "name": "Recovery page request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        224
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "flightfix/passenger",
+        "authentication": "none",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "webhookId": "9a558215-c3f5-4dc7-a218-2430a2dea35a"
+    },
+    {
+      "id": "2a2e3bd0-00df-4c7e-851a-65ea3e09ed7c",
+      "name": "Find passenger by link",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        272,
+        448
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bookings"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "link_token",
+              "condition": "eq",
+              "keyValue": "={{ String($json.query.token ?? '').trim() || '-' }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "6fa0e689-762d-4721-afd8-9bd324e5c428",
+      "name": "Link valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        496,
+        448
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.booking_ref) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "8e71ac34-2bc4-4264-8eaf-2f0a7f7872d9",
+      "name": "Load recovery page",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        720,
+        352
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "m6rxsBKehVwQUb09",
+          "cachedResultName": "Recovery Backend"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action": "recovery_page",
+            "booking_ref": "={{ $json.booking_ref }}",
+            "flight_no": "",
+            "arrive_before": "",
+            "arrive_after": "",
+            "depart_before": "",
+            "depart_after": "",
+            "reason": "",
+            "note": "",
+            "session_id": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "booking_ref",
+              "displayName": "booking_ref",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "flight_no",
+              "displayName": "flight_no",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_before",
+              "displayName": "arrive_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "arrive_after",
+              "displayName": "arrive_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_before",
+              "displayName": "depart_before",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "depart_after",
+              "displayName": "depart_after",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "display": true,
+              "type": "string"
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "display": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "5c0ce2d4-fba7-4fc1-9c2d-b76a21032ead",
+      "name": "Send recovery page",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        944,
+        352
+      ],
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "12c69edf-e8b4-41cd-ab82-7f94698050d7",
+      "name": "Send link not found",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        720,
+        544
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": false, \"error\": \"link_not_found\", \"message\": \"This recovery link is not valid. Check the link in your message or contact Northstar Air.\" }",
+        "options": {
+          "responseCode": 404,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "988c6e33-4a60-4aac-9710-5e276612de81",
+      "name": "Risk request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        700
+      ],
+      "parameters": {
+        "authentication": "none",
+        "httpMethod": "GET",
+        "options": {
+          "allowedOrigins": "*"
+        },
+        "path": "flightfix/risk",
+        "responseMode": "responseNode"
+      },
+      "webhookId": "43ab3de4-ea70-46ed-a202-2e2e60ff8444"
+    },
+    {
+      "id": "c068d430-6198-4a62-b834-a91b3eab079c",
+      "name": "Score flight",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        700
+      ],
+      "parameters": {
+        "jsCode": "// GET /flightfix/risk: \"name your flight home\". Scores any US domestic flight with the FlightFix model.\n// ?options=1 returns the airports and airlines the model knows.\n// The newest row in the risk_model table is the live model (retraining = inserting a new row).\nconst MODEL = JSON.parse($('Load risk model').all().map((item) => item.json).filter((row) => row.model_json).sort((a, b) => b.id - a.id)[0].model_json);\n// FlightFix disruption model: trained on BTS on-time data for every US domestic flight (2024), tested on 2025.\n// Each feature adds its historical log-odds shift times a learned weight; unknown values add nothing.\nconst sigmoid = (x) => 1 / (1 + Math.exp(-x));\nconst MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];\nconst WEEKDAYS = ['Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays'];\nconst hourLabel = (h) => `${((h + 11) % 12) + 1} ${h < 12 ? 'AM' : 'PM'}`;\n\nfunction scoreFlight({ origin, dest, carrier, hour, month, weekday }) {\n  const values = { origin, dest, route: `${origin}-${dest}`, carrier: carrier || '', hour: String(hour), month: String(month), weekday: String(weekday) };\n  let z = MODEL.intercept;\n  const parts = [];\n  for (const [feature, weight] of Object.entries(MODEL.weights)) {\n    const shift = MODEL.tables[feature][values[feature]];\n    if (shift === undefined) continue;\n    z += weight * shift;\n    parts.push({ feature, value: values[feature], effect: weight * shift });\n  }\n  const risk = sigmoid(z);\n  const average = MODEL.prior_pct / 100;\n  const routeShift = MODEL.tables.route[values.route];\n  const routeRate = routeShift === undefined ? null : sigmoid(Math.log(average / (1 - average)) + routeShift);\n  const describe = ({ feature, value }) => ({\n    origin: `Departures from ${value}`,\n    dest: `Flights to ${value}`,\n    route: `The ${value.replace('-', ' to ')} route`,\n    carrier: MODEL.carriers[value] ?? value,\n    hour: `${hourLabel(Number(value))} departures`,\n    month: MONTHS[Number(value) - 1],\n    weekday: WEEKDAYS[Number(value)],\n  }[feature]);\n  const ratio = risk / average;\n  return {\n    risk_pct: Math.round(risk * 1000) / 10,\n    average_pct: MODEL.prior_pct,\n    times_average: Math.round(ratio * 10) / 10,\n    route_history_pct: routeRate === null ? null : Math.round(routeRate * 1000) / 10,\n    level: ratio >= 2 ? 'high' : ratio >= 1.4 ? 'medium' : ratio >= 1.1 ? 'low' : 'normal',\n    raises: parts.filter((p) => p.effect > 0.05).sort((a, b) => b.effect - a.effect).slice(0, 3).map(describe),\n    lowers: parts.filter((p) => p.effect < -0.05).sort((a, b) => a.effect - b.effect).slice(0, 2).map(describe),\n  };\n}\n\nconst q = $('Risk request').first().json.query ?? {};\nif (q.options) {\n  return [{ json: { status: 200, response: {\n    ok: true,\n    origins: Object.keys(MODEL.tables.origin).sort().map((code) => ({ code, name: MODEL.airports[code]?.name ?? code })),\n    destinations: Object.keys(MODEL.tables.dest).sort().map((code) => ({ code, name: MODEL.airports[code]?.name ?? code })),\n    popular_origins: ['JFK', 'LGA', 'EWR'],\n    carriers: Object.entries(MODEL.carriers).map(([code, name]) => ({ code, name })).sort((a, b) => a.name.localeCompare(b.name)),\n    model: { trained_on: MODEL.trained_on, target: MODEL.target, ...MODEL.metrics },\n  } } }];\n}\n\nconst origin = String(q.origin ?? '').toUpperCase().trim();\nconst dest = String(q.dest ?? '').toUpperCase().trim();\nconst carrier = String(q.carrier ?? '').toUpperCase().trim();\nconst hour = Number(q.hour);\nconst date = DateTime.fromISO(String(q.date ?? ''), { zone: 'America/New_York' });\nconst bad = (message) => [{ json: { status: 400, response: { ok: false, error: 'bad_request', message } } }];\nif (!MODEL.tables.origin[origin]) return bad('Choose a US airport code the model knows, like JFK.');\nif (origin === dest) return bad('Origin and destination must differ.');\nif (!/^[A-Z]{3}$/.test(dest)) return bad('Choose a destination airport code, like ATL.');\nif (!date.isValid) return bad('Choose a date (YYYY-MM-DD).');\nif (!Number.isInteger(hour) || hour < 0 || hour > 23) return bad('Choose a departure hour from 0 to 23.');\n\nconst score = scoreFlight({ origin, dest, carrier, hour, month: date.month, weekday: date.weekday - 1 });\nreturn [{ json: { status: 200, response: {\n  ok: true,\n  flight: { origin, dest, carrier: carrier || null, carrier_name: MODEL.carriers[carrier] ?? null, date: date.toISODate(), hour },\n  known_route: MODEL.tables.route[`${origin}-${dest}`] !== undefined,\n  ...score,\n  month_in_training: (MODEL.months_seen ?? []).includes(String(date.month)),\n  explanation: `Chance of cancellation, diversion or a 3+ hour arrival delay. Trained on 2024 BTS flights and tested on ${MODEL.metrics.test_flights.toLocaleString('en-US')} flights from 2025. A historical estimate, not a forecast of this week's weather.`,\n} } }];\n",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "e71b008c-d108-42e5-995b-52ce572efba4",
+      "name": "Send risk",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        480,
+        700
+      ],
+      "parameters": {
+        "options": {
+          "responseCode": "={{ $json.status }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        },
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.response) }}"
+      }
+    },
+    {
+      "id": "0d5a57fa-1697-453c-bf09-cb745088723b",
+      "name": "Load risk model",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        120,
+        860
+      ],
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "risk_model"
+        },
+        "operation": "get",
+        "resource": "row",
+        "returnAll": true
+      }
+    }
+  ],
+  "connections": {
+    "Dashboard request": {
+      "main": [
+        [
+          {
+            "node": "Load flights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load flights": {
+      "main": [
+        [
+          {
+            "node": "Load bookings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load bookings": {
+      "main": [
+        [
+          {
+            "node": "Load replacement seats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load replacement seats": {
+      "main": [
+        [
+          {
+            "node": "Load help cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load help cases": {
+      "main": [
+        [
+          {
+            "node": "Load proposals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load proposals": {
+      "main": [
+        [
+          {
+            "node": "Build dashboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build dashboard": {
+      "main": [
+        [
+          {
+            "node": "Send dashboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recovery page request": {
+      "main": [
+        [
+          {
+            "node": "Find passenger by link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find passenger by link": {
+      "main": [
+        [
+          {
+            "node": "Link valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Link valid?": {
+      "main": [
+        [
+          {
+            "node": "Load recovery page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send link not found",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load recovery page": {
+      "main": [
+        [
+          {
+            "node": "Send recovery page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score flight": {
+      "main": [
+        [
+          {
+            "node": "Send risk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Risk request": {
+      "main": [
+        [
+          {
+            "node": "Load risk model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load risk model": {
+      "main": [
+        [
+          {
+            "node": "Score flight",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "zcPpjR7oMpwql6Mg"
+  }
+}
